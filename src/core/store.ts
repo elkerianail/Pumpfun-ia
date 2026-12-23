@@ -13,6 +13,8 @@ interface Packed {
   name: string;
   createdAt: number;
   allowed: boolean;
+  host?: string;
+  robots?: number[];
   data: Float32Array;
 }
 
@@ -101,7 +103,8 @@ function connect(): Promise<IDBDatabase> {
 export function pack(r: Recording): Packed {
   const data = new Float32Array(r.ticks.length * FIELDS);
   r.ticks.forEach((k, i) => data.set([k.t, k.vSol, k.vTokens, k.side, k.sol, k.who], i * FIELDS));
-  return { mint: r.mint, symbol: r.symbol, name: r.name, createdAt: r.createdAt, allowed: r.allowed, data };
+  const { ticks: _, ...rest } = r;
+  return { ...rest, data };
 }
 
 export function unpack(p: Packed): Recording {
@@ -110,7 +113,16 @@ export function unpack(p: Packed): Recording {
     const [t, vSol, vTokens, side, sol, who] = p.data.subarray(i, i + FIELDS) as unknown as [number, number, number, number, number, number];
     ticks.push({ t, vSol, vTokens, side: side > 0 ? 1 : -1, sol, who });
   }
-  return { mint: p.mint, symbol: p.symbol, name: p.name, createdAt: p.createdAt, allowed: p.allowed, ticks };
+  const { data: _, ...rest } = p;
+  return { ...rest, ticks };
+}
+
+/** Une ligne par token, pour étudier les règles hors de l'app : tout est public, rien ne vient de l'utilisateur. */
+export function linesOf(list: readonly Recording[]): string {
+  const short = (x: number): number => Number(x.toPrecision(9));
+  return list
+    .map((r) => JSON.stringify([r.mint, r.symbol, r.createdAt, r.host ?? "", r.robots ?? [], r.ticks.flatMap((k) => [Math.round(k.t), short(k.vSol), short(k.vTokens), short(k.side * k.sol), k.who])]))
+    .join("\n");
 }
 
 function wait<T>(r: IDBRequest<T>): Promise<T> {

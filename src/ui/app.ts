@@ -5,7 +5,7 @@ import { replay, type Recording, type Replay } from "../core/lab";
 import { price, progress } from "../core/math";
 import { fingerprint, RULES_A, RULES_B, type Rules } from "../core/rules";
 import { judge, statsOf, type Stats } from "../core/stats";
-import { Store } from "../core/store";
+import { linesOf, Store } from "../core/store";
 import type { Position, Trade } from "../core/trader";
 import { prove } from "../pump/proof";
 import { describe, RpcQueue } from "../pump/rpcQueue";
@@ -14,6 +14,7 @@ import { LineChart } from "./chart";
 import { demoStart } from "./demoStart";
 import { ago, arrow, clock, day, esc, guided, lasting, many, morph, num, pct, signed, sol, spark, spct, ssol } from "./dom";
 import { Track, type Car, type Drop } from "./track";
+import { zip } from "./zip";
 
 declare const __VERSION__: string;
 const VIEWS = ["direct", "tokens", "journal", "labo", "fiabilite"] as const;
@@ -61,6 +62,8 @@ class App {
   private track: Track | null = null;
   private readonly charts = new Map<string, LineChart>();
   private lock: WakeLockSentinel | null = null;
+  /** Le téléphone a refusé de garder l'écran allumé. */
+  private dim = false;
   private lastPaint = 0;
   private lastVersion = -1;
   private lastSave = 0;
@@ -180,8 +183,10 @@ class App {
     try {
       this.lock ??= await navigator.wakeLock.request("screen");
       this.lock.addEventListener("release", () => (this.lock = null));
+      this.dim = false;
     } catch {
       this.lock = null;
+      this.dim = true;
     }
   }
 
@@ -258,6 +263,7 @@ class App {
       copier: () => this.copy(this.tool.text, "Texte copié"),
       rapport: () => this.copy(this.report(), "Rapport copié"),
       csv: () => this.copy(this.csv(), "Tableau CSV copié"),
+      envoyer: () => this.send(),
       adresse: () => this.copy(id, "Adresse copiée"),
       effacer: () => {
         if (!this.confirmErase) return (this.confirmErase = true);
@@ -319,6 +325,30 @@ class App {
       location.hash = "fiabilite";
       this.toast("Copie bloquée : sélectionne le texte affiché");
     }
+  }
+
+  /** Rapport, trades et courbes enregistrées, dans un seul fichier à joindre à une conversation. */
+  private async send(): Promise<void> {
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-");
+    const blob = await zip([
+      { name: "rapport.txt", text: this.report() },
+      { name: "trades.csv", text: this.csv() },
+      { name: "tokens.jsonl", text: linesOf(this.recordings) },
+    ]);
+    const file = new File([blob], `pumpfun-desk-${stamp}.zip`, { type: "application/zip" });
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        return await navigator.share({ files: [file] });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return; // partage annulé
+      }
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    this.toast("Fichier enregistré dans les téléchargements");
   }
 
   // ---------------------------------------------------------------- actions sur le vrai marché
@@ -531,6 +561,7 @@ class App {
     if (refused.length) return say("Helius refuse un abonnement.", `${esc(refused[refused.length - 1])}. Les nouveaux tokens n'arrivent pas : vérifie ton forfait Helius.`);
     const cap = e.desk.credits.budget(1);
     if (cap) return say("Pause pour économiser tes crédits Helius.", `${esc(cap[0]!.toUpperCase() + cap.slice(1))}. Les positions ouvertes restent suivies.`);
+    if (this.dim) return say("L'écran risque de se verrouiller.", "Ce téléphone refuse de le garder allumé. Dans ses réglages, mets le verrouillage automatique sur « Jamais » le temps de la mesure.");
     return "";
   }
 
@@ -690,7 +721,9 @@ class App {
         ${slider("score", "Score minimal pour acheter", this.draft.entry.minScore, 40, 90, 1, `${this.draft.entry.minScore} sur 100`)}</div>
         <p class="note">${this.settings.trials < 2 ? "Attention au hasard : en essayant beaucoup de réglages, l'un d'eux paraîtra toujours bon." : `${num(this.settings.trials)} réglages essayés. Plus tu en essaies, plus le meilleur doit sa place au hasard : seule la vérification compte.`}</p>
         <div class="rang"><button class="bouton" type="button" data-do="adopter"${same ? " disabled" : ""}>${same ? "Réglage déjà utilisé" : "Utiliser ce réglage"}</button></div></section></div>
-      <div class="col"><section class="colle o2"><div id="g-labo" class="graphe" data-keep></div><p class="legende">${rows.map(({ id, name }) => `<span><i style="background:var(--${id})"></i>${name}</span>`).join("")}</p></section></div>`);
+      <div class="col"><section class="colle o2"><div id="g-labo" class="graphe" data-keep></div><p class="legende">${rows.map(({ id, name }) => `<span><i style="background:var(--${id})"></i>${name}</span>`).join("")}</p></section>
+      ${this.settings.mode === "reel" ? `<section class="o4"><h2>Chercher de meilleures règles</h2><p class="note">Envoie ces tokens à Claude : il essaie d'autres règles dessus, puis les vérifie sur des tokens qu'elles n'ont jamais vus. ${usable.length < 300 ? `Mieux vaut en avoir 300 : il y en a ${num(usable.length)}.` : ""} Le fichier contient aussi le rapport et les trades, jamais ta clé.</p>
+        <div class="rang"><button class="bouton${usable.length < 300 ? " leger" : ""}" type="button" data-do="envoyer"${usable.length ? "" : " disabled"}>Préparer le fichier pour Claude</button></div></section>` : ""}</div>`);
     const first = usable[0]?.createdAt ?? 0;
     this.chart("g-labo")?.set({
       series: rows.map(({ id, name, r }) => ({ name, color: id, points: r.all.count ? [[first, CAPITAL], ...r.all.curve.map((p) => [p.at, p.value] as [number, number])] : [] })),

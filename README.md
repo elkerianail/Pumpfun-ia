@@ -13,6 +13,8 @@ gagnent de l'argent : elle sert justement à le mesurer.
 3. « Lancer la preuve » : 10 vrais tokens sont relus en entier et chaque trade est comparé aux soldes de la blockchain.
 4. « Réglages » : choisir combien d'heures par jour la mesure va tourner. Le forfait Helius est réparti dessus.
 5. « Démarrer la mesure ». La page doit rester ouverte : écran verrouillé, la mesure se met en pause.
+6. « Labo », « Préparer le fichier pour Claude » : le rapport, les trades et les tokens enregistrés, pour chercher de
+   meilleures règles hors de l'app. Le fichier ne contient jamais la clé.
 
 La clé et les résultats restent dans le navigateur de l'appareil. Ne jamais mettre la clé dans ce dépôt, il est public.
 

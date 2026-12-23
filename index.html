@@ -188,24 +188,24 @@ for (let i = 0; i < ALPHABET.length; i++) INDEX[ALPHABET.charCodeAt(i)] = i;
 function base58Decode(text) {
   let zeros = 0;
   while (zeros < text.length && text[zeros] === "1") zeros++;
-  const bytes = [];
+  const bytes2 = [];
   for (let i = zeros; i < text.length; i++) {
     const code = text.charCodeAt(i);
     const digit = code < 128 ? INDEX[code] : -1;
     if (digit < 0) throw new Error(`base58 invalide à la position ${i}`);
     let carry = digit;
-    for (let j = 0; j < bytes.length; j++) {
-      carry += bytes[j] * 58;
-      bytes[j] = carry & 255;
+    for (let j = 0; j < bytes2.length; j++) {
+      carry += bytes2[j] * 58;
+      bytes2[j] = carry & 255;
       carry >>= 8;
     }
     while (carry > 0) {
-      bytes.push(carry & 255);
+      bytes2.push(carry & 255);
       carry >>= 8;
     }
   }
-  const out = new Uint8Array(zeros + bytes.length);
-  for (let i = 0; i < bytes.length; i++) out[zeros + i] = bytes[bytes.length - 1 - i];
+  const out = new Uint8Array(zeros + bytes2.length);
+  for (let i = 0; i < bytes2.length; i++) out[zeros + i] = bytes2[bytes2.length - 1 - i];
   return out;
 }
 function base58Encode(data) {
@@ -494,23 +494,23 @@ function innerInstructions(tx) {
 }
 function tokenDeltas(tx) {
   const out = /* @__PURE__ */ new Map();
-  const add = (list2, sign) => {
+  const add2 = (list2, sign) => {
     for (const b of list2 ?? []) {
       if (!b.owner) continue;
       const key = `${b.owner}:${b.mint}`;
       out.set(key, (out.get(key) ?? ZERO) + sign * BigInt(b.uiTokenAmount.amount));
     }
   };
-  add(tx.meta?.postTokenBalances, BigInt(1));
-  add(tx.meta?.preTokenBalances, BigInt(-1));
+  add2(tx.meta?.postTokenBalances, BigInt(1));
+  add2(tx.meta?.preTokenBalances, BigInt(-1));
   return out;
 }
 var EndOfData = class extends Error {
 };
 var Reader = class {
-  constructor(bytes) {
-    this.bytes = bytes;
-    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  constructor(bytes2) {
+    this.bytes = bytes2;
+    this.view = new DataView(bytes2.buffer, bytes2.byteOffset, bytes2.byteLength);
   }
   bytes;
   view;
@@ -1076,8 +1076,8 @@ var Writer = class {
     return this;
   }
   text(t) {
-    const bytes = new TextEncoder().encode(t);
-    this.u32(bytes.length).parts.push(...bytes);
+    const bytes2 = new TextEncoder().encode(t);
+    this.u32(bytes2.length).parts.push(...bytes2);
     return this;
   }
   done() {
@@ -1610,7 +1610,11 @@ var TradeFeed = class {
     /** Transactions entendues par bloc après la création : même bloc, 1 à 2, 3 à 10, ensuite. */
     noiseAt: [0, 0, 0, 0],
     tradesAt: [0, 0, 0, 0],
-    programs: /* @__PURE__ */ new Map()
+    programs: /* @__PURE__ */ new Map(),
+    /** Blocs de retard du direct sur la tête de la blockchain, à l'arrivée de chaque trade. */
+    lag: /* @__PURE__ */ new Map(),
+    /** Frais réellement prélevés, en centièmes de %, hors premier bloc. À comparer aux frais simulés. */
+    fees: /* @__PURE__ */ new Map()
   };
   /** Fiabilité des logs, comparés aux transactions lues en entier. Un écart est corrigé aussitôt. */
   logs = { same: 0, none: 0, cut: 0, different: 0 };
@@ -1711,6 +1715,7 @@ var TradeFeed = class {
       priceOnly: false,
       priceSoon: false,
       paidReads: 0,
+      noise: [0, 0, 0, 0],
       entries: /* @__PURE__ */ new Map(),
       listed: /* @__PURE__ */ new Set(),
       trades: /* @__PURE__ */ new Map(),
@@ -1742,6 +1747,10 @@ var TradeFeed = class {
       this.keep(token, creation.analysis);
     }
     return creation;
+  }
+  /** Transactions de robots, sans trade, entendues pour ce token. */
+  robots(mint) {
+    return [...this.tokens.get(mint)?.noise ?? []];
   }
   setPriority(mint, priority) {
     const token = this.tokens.get(mint);
@@ -1950,7 +1959,9 @@ var TradeFeed = class {
     const events = eventsFromLogs(entry.signature, entry.slot, logs);
     const mine = events.trades.some((t) => t.mint === token.mint);
     const late = entry.slot - token.creationSlot;
-    this.facts[mine ? "tradesAt" : "noiseAt"][late <= 0 ? 0 : late <= 2 ? 1 : late <= 10 ? 2 : 3]++;
+    const phase = late <= 0 ? 0 : late <= 2 ? 1 : late <= 10 ? 2 : 3;
+    this.facts[mine ? "tradesAt" : "noiseAt"][phase]++;
+    if (!mine) token.noise[phase]++;
     if (!mine) for (const id of programsOf(logs)) this.facts.programs.set(id, (this.facts.programs.get(id) ?? 0) + 1);
     if (events.truncated || events.undecoded > 0) {
       this.sources.truncated++;
@@ -1961,6 +1972,10 @@ var TradeFeed = class {
     entry.fromLogs = true;
     if (!mine) return void this.sources.noise++;
     this.sources.logs++;
+    if (this.o.stream?.slot) add(this.facts.lag, Math.max(0, this.o.stream.slot - entry.slot));
+    if (phase > 0) {
+      for (const t of events.trades) if (t.feeBps !== void 0) add(this.facts.fees, Number(t.feeBps) + Number(t.creatorFeeBps ?? 0));
+    }
     this.keep(token, events);
     const every = this.o.checkEvery ?? 25;
     if (every > 0 && this.sources.logs % every === 1 % every) void this.compare(token, events);
@@ -2062,6 +2077,7 @@ var TradeFeed = class {
     return out;
   }
 };
+var add = (counts, key) => void counts.set(key, (counts.get(key) ?? 0) + 1);
 function spread(span, n) {
   if (span.length <= n) return span;
   return Array.from({ length: n }, (_, i) => span[Math.round(i * (span.length - 1) / (n - 1))]);
@@ -2279,7 +2295,7 @@ async function runDiagnostic(desk, o = {}) {
   let taken = 0;
   const examine = async (creation, announcedAt) => {
     const { create, analysis } = creation;
-    const rank = blocks.push("") - 1;
+    const rank2 = blocks.push("") - 1;
     desk.feed.follow(creation, { by: "diagnostic" });
     const mint = await Promise.all(
       checks.map(async (at) => {
@@ -2294,8 +2310,8 @@ async function runDiagnostic(desk, o = {}) {
     const v = await desk.feed.verify(create.mint);
     const c = await desk.feed.audit(create.mint);
     desk.feed.unfollow(create.mint, "diagnostic");
-    blocks[rank] = [
-      `${rank + 1}. ${create.mint.slice(0, 6)}… création lue en ${seconds(creation.ms)}, émission bloquée : ${yes(analysis.mintAuthorityRevoked)}, gel impossible : ${yes(analysis.freezeAuthorityAbsent)}`,
+    blocks[rank2] = [
+      `${rank2 + 1}. ${create.mint.slice(0, 6)}… création lue en ${seconds(creation.ms)}, émission bloquée : ${yes(analysis.mintAuthorityRevoked)}, gel impossible : ${yes(analysis.freezeAuthorityAbsent)}`,
       `   mint à ${checks.map((ms) => ms / 1e3).join("/")} s : ${mint.join(" / ")}`,
       `   ${v.snapshot.trades} trades, ${v.complete ? "suite complète" : `INCOMPLET : ${v.reason}`}, ${v.paid} transaction(s) payée(s), ` + (c ? `${c.liveHeard} entendues en direct sur ${c.liveExpected}` : "liste non relue"),
       `   ${v.snapshot.uniqueBuyers} acheteurs, dev ${number(v.snapshot.devPct, 1)} %, top 10 ${number(v.snapshot.top10Pct, 1)} %, vérifié en ${seconds(v.ms)}`
@@ -2379,11 +2395,18 @@ function plumbing(desk) {
     `Vérifications : ${facts.free} gratuites, ${facts.mended} avec réparation, ${facts.lost} perdues, ${facts.reads} transactions payées. Abonnement à temps : ${facts.inTime}, trop tard : ${facts.late}`,
     `Même bloc / blocs 1 à 2 / 3 à 10 / ensuite : trades ${facts.tradesAt.join(" / ")}, sans trade ${facts.noiseAt.join(" / ")}`,
     `Programmes sans trade : ${topOf(facts.programs, 5)}`,
+    `Retard du direct : ${rank(facts.lag, 0.5)} bloc(s) la moitié du temps, ${rank(facts.lag, 0.9)} au plus neuf fois sur dix. Frais relevés par trade : ${topOf(new Map([...facts.fees].map(([bps, n]) => [`${number(bps / 100, 2)} % :`, n])), 4)}`,
     `Reçu : ${Object.entries(desk.stream.traffic).map(([use, t]) => `${use} ${number(t.bytes / 1e6, 1)} Mo (${t.messages})`).join(", ")}`,
     `Logs comparés à la transaction : identiques ${logs.same}, sans trade ${logs.none}, tronqués ${logs.cut}, différents ${logs.different}`,
     `Contrôles des trades : ${checks.ok} d'accord, ${checks.mismatch} écart(s) ${checks.examples.slice(0, 3).join(" ")}`.trim(),
     `Événements indéchiffrables : ${undecoded}. Erreurs de l'app : ${callbackErrors.count}${callbackErrors.last ? `, dernière : ${callbackErrors.last}` : ""}`
   ];
+}
+function rank(counts, share) {
+  const all = [...counts].sort((a, b) => a[0] - b[0]);
+  let left = all.reduce((n, [, count]) => n + count, 0) * share;
+  for (const [value, count] of all) if ((left -= count) <= 0) return String(value);
+  return "?";
 }
 function duration(ms) {
   const total2 = Math.floor(ms / 1e3);
@@ -2450,8 +2473,8 @@ var CreditMeter = class {
     while (this.state.minutes[0][0] <= minute - 60) this.state.minutes.shift();
     this.state.total += credits;
   }
-  addBytes(bytes, now = Date.now()) {
-    this.add(bytes * CREDITS_PER_BYTE, now);
+  addBytes(bytes2, now = Date.now()) {
+    this.add(bytes2 * CREDITS_PER_BYTE, now);
   }
   lastHour(now = Date.now()) {
     const from = Math.floor(now / 6e4) - 60;
@@ -2560,8 +2583,8 @@ var ReliableSocket = class {
     }
   }
   status() {
-    const { open, connections, messages, bytes, lastMessageAt, lastError } = this;
-    return { name: this.o.name, open, connections, messages, bytes, lastMessageAt, lastError, cuts: [...this.cuts] };
+    const { open, connections, messages, bytes: bytes2, lastMessageAt, lastError } = this;
+    return { name: this.o.name, open, connections, messages, bytes: bytes2, lastMessageAt, lastError, cuts: [...this.cuts] };
   }
   connect() {
     const run = ++this.run;
@@ -2693,7 +2716,7 @@ var SolanaStream = class {
         this.subscribe({ kind: "slot", address: "" });
         for (const [address, handlers] of this.watches) this.subscribeAll(address, handlers);
       },
-      onMessage: (message2, bytes) => this.receive(message2, bytes)
+      onMessage: (message2, bytes2) => this.receive(message2, bytes2)
     });
   }
   /** Faux : ne plus se fier au prix en direct, lire la courbe avec feed.refreshCurve(). */
@@ -2740,7 +2763,7 @@ var SolanaStream = class {
     this.routes.delete(subscription);
     this.socket.send({ jsonrpc: "2.0", id: ++this.id, method: `${kind}Unsubscribe`, params: [subscription] });
   }
-  receive(m, bytes) {
+  receive(m, bytes2) {
     if (!m) return;
     if (m.id !== void 0) return this.acknowledge(m, m.id);
     const route = this.routes.get(m.params?.subscription ?? -1);
@@ -2748,7 +2771,7 @@ var SolanaStream = class {
     if (!route || !result) return;
     const use = route.kind === "slot" ? "battement" : route.kind === "account" ? "prix" : this.watches.get(route.address)?.early ? "créations" : "trades";
     this.traffic[use].messages++;
-    this.traffic[use].bytes += bytes;
+    this.traffic[use].bytes += bytes2;
     if (route.kind === "slot") {
       this.slot = Math.max(this.slot, result.slot ?? 0);
       return;
@@ -3685,12 +3708,13 @@ var Engine = class {
   }
   archive(c) {
     c.recording = false;
+    const robots = this.desk.feed.robots(c.mint);
     this.byMint.delete(c.mint);
     this.desk.feed.unfollow(c.mint);
     if (this.recorded.has(c.mint)) return;
     this.recorded.add(c.mint);
     if (c.holeMs > 5e3) return;
-    this.o.onRecording?.({ mint: c.mint, symbol: c.symbol, name: c.name, createdAt: c.bornAt, ticks: c.ticks, allowed: true });
+    this.o.onRecording?.({ mint: c.mint, symbol: c.symbol, name: c.name, createdAt: c.bornAt, ticks: c.ticks, allowed: true, host: hostOf(c.creation?.create.uri ?? ""), robots });
   }
   note(who, text, tone, mint) {
     this.notes.unshift({ at: Date.now(), who, text, tone, mint });
@@ -3702,6 +3726,7 @@ function clean(text, max) {
   const plain = [...text.replace(/[\p{C}\p{Z}]+/gu, " ").trim()];
   return plain.length > max ? `${plain.slice(0, max - 1).join("")}…` : plain.join("") || "sans nom";
 }
+var hostOf = (uri) => /^https?:\/\/([\w.-]{1,60})/.exec(uri)?.[1] ?? "";
 var sol = (x) => x.toFixed(3).replace(".", ",");
 var pct3 = (x) => `${x.toFixed(1).replace(".", ",")} %`;
 var signed = (x, digits) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(digits).replace(".", ",")}`;
@@ -3825,7 +3850,8 @@ function connect() {
 function pack(r) {
   const data = new Float32Array(r.ticks.length * FIELDS);
   r.ticks.forEach((k, i) => data.set([k.t, k.vSol, k.vTokens, k.side, k.sol, k.who], i * FIELDS));
-  return { mint: r.mint, symbol: r.symbol, name: r.name, createdAt: r.createdAt, allowed: r.allowed, data };
+  const { ticks: _, ...rest } = r;
+  return { ...rest, data };
 }
 function unpack(p) {
   const ticks = [];
@@ -3833,7 +3859,12 @@ function unpack(p) {
     const [t, vSol, vTokens, side, sol3, who] = p.data.subarray(i, i + FIELDS);
     ticks.push({ t, vSol, vTokens, side: side > 0 ? 1 : -1, sol: sol3, who });
   }
-  return { mint: p.mint, symbol: p.symbol, name: p.name, createdAt: p.createdAt, allowed: p.allowed, ticks };
+  const { data: _, ...rest } = p;
+  return { ...rest, ticks };
+}
+function linesOf(list2) {
+  const short = (x) => Number(x.toPrecision(9));
+  return list2.map((r) => JSON.stringify([r.mint, r.symbol, r.createdAt, r.host ?? "", r.robots ?? [], r.ticks.flatMap((k) => [Math.round(k.t), short(k.vSol), short(k.vTokens), short(k.side * k.sol), k.who])])).join("\n");
 }
 function wait(r) {
   return new Promise((resolve2, reject) => {
@@ -4539,6 +4570,50 @@ function line(g, x1, y1, x2, y2) {
   g.stroke();
 }
 
+// src/ui/zip.ts
+async function zip(files, now = /* @__PURE__ */ new Date()) {
+  const parts = [];
+  const index = [];
+  const time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1;
+  const date = now.getFullYear() - 1980 << 9 | now.getMonth() + 1 << 5 | now.getDate();
+  let at = 0;
+  for (const f of files) {
+    const name = new TextEncoder().encode(f.name);
+    const data = new TextEncoder().encode(f.text);
+    const packed = await deflate(data);
+    const body = packed ?? data;
+    const common = [[20, 2], [2048, 2], [packed ? 8 : 0, 2], [time, 2], [date, 2], [crc32(data), 4], [body.length, 4], [data.length, 4], [name.length, 2], [0, 2]];
+    const local = bytes([[67324752, 4], ...common]);
+    index.push(bytes([[33639248, 4], [20, 2], ...common, [0, 2], [0, 2], [0, 2], [0, 4], [at, 4]]), name);
+    parts.push(local, name, body);
+    at += local.length + name.length + body.length;
+  }
+  const size = index.reduce((n, p) => n + p.length, 0);
+  const end = bytes([[101010256, 4], [0, 2], [0, 2], [files.length, 2], [files.length, 2], [size, 4], [at, 4], [0, 2]]);
+  return new Blob([...parts, ...index, end], { type: "application/zip" });
+}
+async function deflate(data) {
+  try {
+    const stream = new Blob([data]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+function bytes(fields) {
+  const out = [];
+  for (const [value, size] of fields) for (let i = 0; i < size; i++) out.push(value >>> 8 * i & 255);
+  return Uint8Array.from(out);
+}
+function crc32(data) {
+  let c = ~0;
+  for (const b of data) {
+    c ^= b;
+    for (let i = 0; i < 8; i++) c = c >>> 1 ^ (c & 1 ? 3988292384 : 0);
+  }
+  return ~c >>> 0;
+}
+
 // src/ui/app.ts
 var VIEWS = ["direct", "tokens", "journal", "labo", "fiabilite"];
 var DAILY_CREDITS = 31200;
@@ -4566,6 +4641,8 @@ var App = class {
   track = null;
   charts = /* @__PURE__ */ new Map();
   lock = null;
+  /** Le téléphone a refusé de garder l'écran allumé. */
+  dim = false;
   lastPaint = 0;
   lastVersion = -1;
   lastSave = 0;
@@ -4619,7 +4696,7 @@ var App = class {
       rpcUrl: "https://demo.invalid/",
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.2",
+      version: "1.3",
       saved,
       past,
       connect: this.market.connect,
@@ -4638,7 +4715,7 @@ var App = class {
       rpcUrl: this.rpcUrl,
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.2",
+      version: "1.3",
       ...saved ? { saved } : {},
       creditsPerHour: creditsPerHour(this.settings.hours),
       onRecording: (r) => this.recorded(r),
@@ -4661,7 +4738,7 @@ var App = class {
     this.recordings = await this.store.recordings().catch(() => []);
     const run = await this.store.get("run").catch(() => void 0);
     if (run && await this.store.get("active").catch(() => false)) this.startReal(run);
-    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.2", saved: run });
+    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.3", saved: run });
   }
   shutdown() {
     this.engine?.halt();
@@ -4686,8 +4763,10 @@ var App = class {
     try {
       this.lock ??= await navigator.wakeLock.request("screen");
       this.lock.addEventListener("release", () => this.lock = null);
+      this.dim = false;
     } catch {
       this.lock = null;
+      this.dim = true;
     }
   }
   // ---------------------------------------------------------------- navigation et gestes
@@ -4759,6 +4838,7 @@ var App = class {
       copier: () => this.copy(this.tool.text, "Texte copié"),
       rapport: () => this.copy(this.report(), "Rapport copié"),
       csv: () => this.copy(this.csv(), "Tableau CSV copié"),
+      envoyer: () => this.send(),
       adresse: () => this.copy(id, "Adresse copiée"),
       effacer: () => {
         if (!this.confirmErase) return this.confirmErase = true;
@@ -4819,6 +4899,29 @@ var App = class {
       location.hash = "fiabilite";
       this.toast("Copie bloquée : sélectionne le texte affiché");
     }
+  }
+  /** Rapport, trades et courbes enregistrées, dans un seul fichier à joindre à une conversation. */
+  async send() {
+    const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 16).replace(/[T:]/g, "-");
+    const blob = await zip([
+      { name: "rapport.txt", text: this.report() },
+      { name: "trades.csv", text: this.csv() },
+      { name: "tokens.jsonl", text: linesOf(this.recordings) }
+    ]);
+    const file = new File([blob], `pumpfun-desk-${stamp}.zip`, { type: "application/zip" });
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        return await navigator.share({ files: [file] });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+      }
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
+    this.toast("Fichier enregistré dans les téléchargements");
   }
   // ---------------------------------------------------------------- actions sur le vrai marché
   async testKey() {
@@ -5000,6 +5103,7 @@ var App = class {
     if (refused.length) return say("Helius refuse un abonnement.", `${esc(refused[refused.length - 1])}. Les nouveaux tokens n'arrivent pas : vérifie ton forfait Helius.`);
     const cap = e.desk.credits.budget(1);
     if (cap) return say("Pause pour économiser tes crédits Helius.", `${esc(cap[0].toUpperCase() + cap.slice(1))}. Les positions ouvertes restent suivies.`);
+    if (this.dim) return say("L'écran risque de se verrouiller.", "Ce téléphone refuse de le garder allumé. Dans ses réglages, mets le verrouillage automatique sur « Jamais » le temps de la mesure.");
     return "";
   }
   /** Vrai marché, mesure arrêtée : une seule chose à faire à la fois. */
@@ -5146,7 +5250,9 @@ var App = class {
         ${slider("score", "Score minimal pour acheter", this.draft.entry.minScore, 40, 90, 1, `${this.draft.entry.minScore} sur 100`)}</div>
         <p class="note">${this.settings.trials < 2 ? "Attention au hasard : en essayant beaucoup de réglages, l'un d'eux paraîtra toujours bon." : `${num(this.settings.trials)} réglages essayés. Plus tu en essaies, plus le meilleur doit sa place au hasard : seule la vérification compte.`}</p>
         <div class="rang"><button class="bouton" type="button" data-do="adopter"${same ? " disabled" : ""}>${same ? "Réglage déjà utilisé" : "Utiliser ce réglage"}</button></div></section></div>
-      <div class="col"><section class="colle o2"><div id="g-labo" class="graphe" data-keep></div><p class="legende">${rows.map(({ id, name }) => `<span><i style="background:var(--${id})"></i>${name}</span>`).join("")}</p></section></div>`);
+      <div class="col"><section class="colle o2"><div id="g-labo" class="graphe" data-keep></div><p class="legende">${rows.map(({ id, name }) => `<span><i style="background:var(--${id})"></i>${name}</span>`).join("")}</p></section>
+      ${this.settings.mode === "reel" ? `<section class="o4"><h2>Chercher de meilleures règles</h2><p class="note">Envoie ces tokens à Claude : il essaie d'autres règles dessus, puis les vérifie sur des tokens qu'elles n'ont jamais vus. ${usable.length < 300 ? `Mieux vaut en avoir 300 : il y en a ${num(usable.length)}.` : ""} Le fichier contient aussi le rapport et les trades, jamais ta clé.</p>
+        <div class="rang"><button class="bouton${usable.length < 300 ? " leger" : ""}" type="button" data-do="envoyer"${usable.length ? "" : " disabled"}>Préparer le fichier pour Claude</button></div></section>` : ""}</div>`);
     const first = usable[0]?.createdAt ?? 0;
     this.chart("g-labo")?.set({
       series: rows.map(({ id, name, r }) => ({ name, color: id, points: r.all.count ? [[first, CAPITAL], ...r.all.curve.map((p) => [p.at, p.value])] : [] })),
@@ -5315,7 +5421,7 @@ var App = class {
         <p class="note">${this.store.durable ? `${many(this.recordings.length, "token")} ${mode === "demo" ? "inventés" : "en mémoire"} pour le labo.` : "Ce navigateur refuse la mémoire : tout sera oublié à la fermeture."}</p>
         <div class="rang"><button class="bouton leger petit" type="button" data-do="effacer">${this.confirmErase ? "Confirmer : tout effacer" : "Tout effacer"}</button></div>
         ${this.confirmErase ? `<p class="note">Efface la clé, la mesure et les tokens enregistrés sur cet appareil. Impossible à annuler.</p>` : ""}</section>
-      <p class="note">Version ${"1.2"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
+      <p class="note">Version ${"1.3"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
   }
   // ---------------------------------------------------------------- textes à copier
   report() {
@@ -5324,7 +5430,7 @@ var App = class {
     const s = e.trader.state;
     const all = statsOf(s.trades, s.start, s.misses);
     return [
-      `RAPPORT pumpfun-desk ${"1.2"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
+      `RAPPORT pumpfun-desk ${"1.3"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
       `Début ${new Date(e.startedAt).toISOString()}, rapport ${(/* @__PURE__ */ new Date()).toISOString()}`,
       `Règles ${fingerprint(e.rules)}`,
       `Solde ${num(e.trader.equity(), 6)} SOL pour ${num(s.start, 3)} au départ, ${s.positions.length} position(s) ouverte(s)`,

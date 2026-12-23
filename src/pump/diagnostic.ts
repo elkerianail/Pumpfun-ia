@@ -147,11 +147,21 @@ function plumbing(desk: Desk): string[] {
       `Abonnement à temps : ${facts.inTime}, trop tard : ${facts.late}`,
     `Même bloc / blocs 1 à 2 / 3 à 10 / ensuite : trades ${facts.tradesAt.join(" / ")}, sans trade ${facts.noiseAt.join(" / ")}`,
     `Programmes sans trade : ${topOf(facts.programs, 5)}`,
+    `Retard du direct : ${rank(facts.lag, 0.5)} bloc(s) la moitié du temps, ${rank(facts.lag, 0.9)} au plus neuf fois sur dix. ` +
+      `Frais relevés par trade : ${topOf(new Map([...facts.fees].map(([bps, n]) => [`${number(bps / 100, 2)} % :`, n])), 4)}`,
     `Reçu : ${Object.entries(desk.stream.traffic).map(([use, t]) => `${use} ${number(t.bytes / 1e6, 1)} Mo (${t.messages})`).join(", ")}`,
     `Logs comparés à la transaction : identiques ${logs.same}, sans trade ${logs.none}, tronqués ${logs.cut}, différents ${logs.different}`,
     `Contrôles des trades : ${checks.ok} d'accord, ${checks.mismatch} écart(s) ${checks.examples.slice(0, 3).join(" ")}`.trim(),
     `Événements indéchiffrables : ${undecoded}. Erreurs de l'app : ${callbackErrors.count}${callbackErrors.last ? `, dernière : ${callbackErrors.last}` : ""}`,
   ];
+}
+
+/** Valeur sous laquelle se trouve cette part des mesures. */
+function rank(counts: ReadonlyMap<number, number>, share: number): string {
+  const all = [...counts].sort((a, b) => a[0] - b[0]);
+  let left = all.reduce((n, [, count]) => n + count, 0) * share;
+  for (const [value, count] of all) if ((left -= count) <= 0) return String(value);
+  return "?";
 }
 
 function duration(ms: number): string {

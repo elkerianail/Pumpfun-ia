@@ -478,12 +478,13 @@ export class Engine {
 
   private archive(c: Tracked): void {
     c.recording = false;
+    const robots = this.desk.feed.robots(c.mint);
     this.byMint.delete(c.mint);
     this.desk.feed.unfollow(c.mint);
     if (this.recorded.has(c.mint)) return;
     this.recorded.add(c.mint);
     if (c.holeMs > 5000) return;
-    this.o.onRecording?.({ mint: c.mint, symbol: c.symbol, name: c.name, createdAt: c.bornAt, ticks: c.ticks, allowed: true });
+    this.o.onRecording?.({ mint: c.mint, symbol: c.symbol, name: c.name, createdAt: c.bornAt, ticks: c.ticks, allowed: true, host: hostOf(c.creation?.create.uri ?? ""), robots });
   }
 
   private note(who: Agent, text: string, tone: Note["tone"], mint: string): void {
@@ -499,6 +500,7 @@ function clean(text: string, max: number): string {
   return plain.length > max ? `${plain.slice(0, max - 1).join("")}…` : plain.join("") || "sans nom";
 }
 
+const hostOf = (uri: string): string => /^https?:\/\/([\w.-]{1,60})/.exec(uri)?.[1] ?? "";
 const sol = (x: number): string => x.toFixed(3).replace(".", ",");
 const pct = (x: number): string => `${x.toFixed(1).replace(".", ",")}\u00a0%`;
 const signed = (x: number, digits: number): string => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(digits).replace(".", ",")}`;

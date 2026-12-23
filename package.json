@@ -1,13 +1,13 @@
 {
   "name": "pumpfun-desk",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "construire": "node outils/construire.mjs 1.2",
+    "construire": "node outils/construire.mjs 1.3",
     "types": "tsc -p .",
     "test": "tsx --test tests/core.test.ts tests/feed.test.ts tests/engine.test.ts",
-    "test:navigateur": "tsx tests/gestes.mts && tsx tests/navigateur.mts"
+    "test:navigateur": "tsx tests/gestes.mts && tsx tests/fichier.mts && tsx tests/navigateur.mts"
   },
   "devDependencies": {
     "@types/node": "*",

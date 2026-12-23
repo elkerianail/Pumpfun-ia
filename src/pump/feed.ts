@@ -115,6 +115,8 @@ interface Token {
   /** Demandé, mais le diagnostic suit encore les trades de ce token. */
   priceSoon: boolean;
   paidReads: number;
+  /** Transactions sans trade, par ancienneté, comme `facts.noiseAt`. */
+  noise: number[];
   entries: Map<string, Entry>;
   listed: Set<string>;
   trades: Map<string, FeedTrade>;
@@ -146,6 +148,10 @@ export class TradeFeed {
     free: 0, mended: 0, lost: 0, reads: 0, inTime: 0, late: 0,
     /** Transactions entendues par bloc après la création : même bloc, 1 à 2, 3 à 10, ensuite. */
     noiseAt: [0, 0, 0, 0], tradesAt: [0, 0, 0, 0], programs: new Map<string, number>(),
+    /** Blocs de retard du direct sur la tête de la blockchain, à l'arrivée de chaque trade. */
+    lag: new Map<number, number>(),
+    /** Frais réellement prélevés, en centièmes de %, hors premier bloc. À comparer aux frais simulés. */
+    fees: new Map<number, number>(),
   };
   /** Fiabilité des logs, comparés aux transactions lues en entier. Un écart est corrigé aussitôt. */
   readonly logs = { same: 0, none: 0, cut: 0, different: 0 };
@@ -257,7 +263,7 @@ export class TradeFeed {
       mint: create.mint, curve: create.bondingCurve, create, by: new Set([o.by ?? "app"]),
       creationSlot: analysis.slot, creationSignature: signature, checkpoint: signature, newest: signature,
       priority: o.priority ?? 1, priceOnly: false, priceSoon: false, paidReads: 0,
-      entries: new Map(), listed: new Set(), trades: new Map(), state: null, liveFrom: null, inTime: false, judged: false, priceLinks: 0,
+      noise: [0, 0, 0, 0], entries: new Map(), listed: new Set(), trades: new Map(), state: null, liveFrom: null, inTime: false, judged: false, priceLinks: 0,
     };
     this.tokens.set(create.mint, token);
     this.keep(token, analysis);
@@ -282,6 +288,11 @@ export class TradeFeed {
       this.keep(token, creation.analysis);
     }
     return creation;
+  }
+
+  /** Transactions de robots, sans trade, entendues pour ce token. */
+  robots(mint: string): number[] {
+    return [...(this.tokens.get(mint)?.noise ?? [])];
   }
 
   setPriority(mint: string, priority: Priority): void {
@@ -513,7 +524,9 @@ export class TradeFeed {
     const events = eventsFromLogs(entry.signature, entry.slot, logs);
     const mine = events.trades.some((t) => t.mint === token.mint);
     const late = entry.slot - token.creationSlot;
-    this.facts[mine ? "tradesAt" : "noiseAt"][late <= 0 ? 0 : late <= 2 ? 1 : late <= 10 ? 2 : 3]!++;
+    const phase = late <= 0 ? 0 : late <= 2 ? 1 : late <= 10 ? 2 : 3;
+    this.facts[mine ? "tradesAt" : "noiseAt"][phase]!++;
+    if (!mine) token.noise[phase]!++;
     if (!mine) for (const id of programsOf(logs)) this.facts.programs.set(id, (this.facts.programs.get(id) ?? 0) + 1);
     if (events.truncated || events.undecoded > 0) {
       this.sources.truncated++;
@@ -524,6 +537,8 @@ export class TradeFeed {
     entry.fromLogs = true;
     if (!mine) return void this.sources.noise++;
     this.sources.logs++;
+    if (this.o.stream?.slot) add(this.facts.lag, Math.max(0, this.o.stream.slot - entry.slot));
+    if (phase > 0) for (const t of events.trades) if (t.feeBps !== undefined) add(this.facts.fees, Number(t.feeBps) + Number(t.creatorFeeBps ?? 0));
     this.keep(token, events);
     const every = this.o.checkEvery ?? 25;
     if (every > 0 && this.sources.logs % every === 1 % every) void this.compare(token, events);
@@ -634,6 +649,8 @@ export class TradeFeed {
     return out;
   }
 }
+
+const add = (counts: Map<number, number>, key: number): void => void counts.set(key, (counts.get(key) ?? 0) + 1);
 
 /** `n` éléments répartis d'un bout à l'autre, les deux bouts compris. */
 function spread(span: Entry[], n: number): Entry[] {
