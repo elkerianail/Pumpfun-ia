@@ -8,7 +8,7 @@ gagnent de l'argent : elle sert justement à le mesurer.
 
 ## S'en servir
 
-1. Ouvrir la page. Elle démarre sur une démonstration inventée.
+1. Ouvrir la page, https://elkerianail.github.io/Pumpfun-ia/. Elle démarre sur une démonstration inventée.
 2. Réglages, puis « Vrai marché » : coller l'adresse RPC Helius (`https://mainnet.helius-rpc.com/?api-key=…`).
 3. « Démarrer la mesure ». La page doit rester ouverte : écran verrouillé, la mesure se met en pause.
 
