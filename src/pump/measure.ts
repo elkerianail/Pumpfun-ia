@@ -94,24 +94,35 @@ export interface OutcomeState {
   killedOnFlow: Record<string, number>;
   blind: Record<string, number>;
   passed: number;
+  ignored: number;
+  quiet: number;
 }
 
 /** Un seul verdict final par token. */
 export class OutcomeCounter {
-  constructor(
-    readonly state: OutcomeState = { excluded: {}, killedAtCreation: {}, killedOnFlow: {}, blind: {}, passed: 0 },
-  ) {}
+  readonly state: OutcomeState;
+
+  /** Une mesure enregistrée par une ancienne version n'a pas tous les compteurs. */
+  constructor(saved?: Partial<OutcomeState>) {
+    this.state = { excluded: {}, killedAtCreation: {}, killedOnFlow: {}, blind: {}, passed: 0, ignored: 0, quiet: 0, ...saved };
+  }
 
   add(v: Verdict): void {
     if (v.kind === "excluded") bump(this.state.excluded, v.reason);
     else if (v.kind === "blind") bump(this.state.blind, family(v.reason));
     else if (v.kind === "pass") this.state.passed++;
+    else if (v.kind === "ignored" || v.kind === "quiet") this.state[v.kind]++;
     else if (v.kind === "kill") {
       bump(v.stage === "creation" ? this.state.killedAtCreation : this.state.killedOnFlow, v.rule);
     }
   }
 
-  /** Tokens dont il fallait lire les données : ni exclus, ni éliminés dès la création. */
+  /** Tokens suivis pour de bon, qui ont coûté des crédits. */
+  get followed(): number {
+    return this.needed + this.state.quiet;
+  }
+
+  /** Tokens dont il fallait lire les données : ni exclus, ni éliminés dès la création, ni sans activité. */
   get needed(): number {
     return total(this.state.blind) + total(this.state.killedOnFlow) + this.state.passed;
   }

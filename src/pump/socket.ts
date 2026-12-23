@@ -38,7 +38,7 @@ export interface ReliableSocketOptions {
   connect?: (url: string) => SocketLike;
   /** À chaque ouverture, y compris après une coupure : refaire ici tous les abonnements. */
   onOpen: () => void;
-  onMessage: (message: unknown) => void;
+  onMessage: (message: unknown, bytes: number) => void;
   onBytes?: (bytes: number) => void;
   /** Sans aucun message pendant ce temps, la connexion est considérée comme morte. */
   silenceMs?: number;
@@ -155,7 +155,7 @@ export class ReliableSocket {
       return this.note("message reçu illisible");
     }
     try {
-      this.o.onMessage(message);
+      this.o.onMessage(message, text.length);
     } catch (error) {
       this.note(error); // un message inattendu ne doit jamais arrêter le serveur
     }

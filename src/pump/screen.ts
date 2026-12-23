@@ -15,7 +15,11 @@ export type Verdict =
   /** Une donnée nécessaire manque : jamais d'achat. */
   | { kind: "blind"; reason: string }
   | { kind: "follow" }
-  | { kind: "pass" };
+  | { kind: "pass" }
+  /** Laissé de côté au hasard, pour tenir le budget de crédits. */
+  | { kind: "ignored" }
+  /** Trop peu d'activité pour qu'un réglage l'achète : rien à vérifier. */
+  | { kind: "quiet" };
 
 /** Premier tri, avec la seule transaction de création. */
 export function screenCreation(c: Creation, limits = LIMITS): Verdict {
@@ -44,8 +48,9 @@ export function screenCreation(c: Creation, limits = LIMITS): Verdict {
 }
 
 /**
- * Tri gratuit, avec les seuls logs de la création : la plupart des tokens s'arrêtent ici.
- * null : il faut lire la transaction complète.
+ * Tri gratuit, avec les seuls logs de la création : la plupart des tokens s'arrêtent ici. Avec « follow »,
+ * les autorités du token restent à contrôler dans la transaction complète, avant tout achat.
+ * null : logs coupés, il faut lire la transaction complète.
  */
 export function screenLogs(signature: string, slot: number, logs: readonly string[]): { creation: Creation; verdict: Verdict } | null {
   const events = eventsFromLogs(signature, slot, logs);
@@ -55,7 +60,9 @@ export function screenLogs(signature: string, slot: number, logs: readonly strin
   const creation: Creation = { ok: true, signature, create, analysis, ms: 0 };
   const verdict = screenCreation(creation);
   // Logs coupés : l'exclusion reste certaine, mais pas le calcul des achats.
-  return verdict.kind === "excluded" || (verdict.kind === "kill" && !events.truncated) ? { creation, verdict } : null;
+  if (verdict.kind === "excluded") return { creation, verdict };
+  if (events.truncated || events.undecoded > 0 || create.isMayhemMode === undefined) return null;
+  return { creation, verdict: verdict.kind === "kill" ? verdict : { kind: "follow" } };
 }
 
 /** Second tri, sur les trades vérifiés. */

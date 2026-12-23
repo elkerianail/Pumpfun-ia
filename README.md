@@ -11,9 +11,22 @@ gagnent de l'argent : elle sert justement à le mesurer.
 1. Ouvrir la page, https://elkerianail.github.io/Pumpfun-ia/. Elle démarre sur une démonstration inventée.
 2. « Vrai marché » : coller la clé Helius, ou l'adresse RPC complète, puis « Enregistrer et tester ».
 3. « Lancer la preuve » : 10 vrais tokens sont relus en entier et chaque trade est comparé aux soldes de la blockchain.
-4. « Démarrer la mesure ». La page doit rester ouverte : écran verrouillé, la mesure se met en pause.
+4. « Réglages » : choisir combien d'heures par jour la mesure va tourner. Le forfait Helius est réparti dessus.
+5. « Démarrer la mesure ». La page doit rester ouverte : écran verrouillé, la mesure se met en pause.
 
 La clé et les résultats restent dans le navigateur de l'appareil. Ne jamais mettre la clé dans ce dépôt, il est public.
+
+## Comment les trades sont lus sans vider le forfait Helius
+
+Le 23 décembre 2026, 10 vrais tokens ont donné 1 059 transactions pour 17 trades : le reste vient de robots qui
+citent la courbe sans rien acheter. Tout relire coûterait une centaine de crédits par token. La page fait donc ainsi :
+
+- En direct, les trades sont lus dans les journaux (« logs ») de chaque transaction, sans crédit de lecture.
+- Avant toute décision, ils doivent s'enchaîner, réserve après réserve, de la création du token à l'état réel de sa
+  courbe sur la blockchain. Si c'est le cas, rien ne manque.
+- Sinon, le trade manquant est cherché par dichotomie, grâce au solde en SOL de la courbe. S'il reste un trou, le
+  token est « illisible » et n'est jamais acheté.
+- Pour tenir le budget de crédits, une partie des nouveaux tokens est laissée de côté, au hasard.
 
 ## Ce qu'il y a dedans
 
@@ -23,7 +36,7 @@ La clé et les résultats restent dans le navigateur de l'appareil. Ne jamais me
 | `src/pump` | Lecture des trades pump.fun : logs, transactions, contrôle qu'aucun trade ne manque |
 | `src/core` | Portefeuille fictif, score, labo, statistiques, marché de démonstration |
 | `src/ui` | Interface |
-| `tests` | Cœur, moteur, gestes, et l'app entière contre un faux fournisseur Solana |
+| `tests` | Cœur, lecture des trades, moteur, gestes, et l'app entière contre un faux fournisseur Solana |
 
 ## Modifier
 
@@ -31,7 +44,7 @@ La clé et les résultats restent dans le navigateur de l'appareil. Ne jamais me
 npm install
 npm run construire        # refait index.html
 npm run types
-npm test                  # 2 minutes
+npm test                  # 5 minutes
 npm run test:navigateur   # 9 minutes, avec Chrome
 ```
 

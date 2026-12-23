@@ -16,7 +16,7 @@ const random = () => {
 };
 
 test("marché de démonstration, 100 secondes réelles : aucun token perdu, aucun illisible, coupure comprise", { timeout: 150_000 }, async () => {
-  const market = new DemoMarket({ random, perMinute: 26 });
+  const market = new DemoMarket({ random, perMinute: 26, noise: 100 });
   const recordings: Recording[] = [];
   // Fenêtre raccourcie pour voir assez de tokens aller au bout pendant l'essai.
   const rules = { ...RULES_B, entry: { ...RULES_B.entry, fromS: 6, untilS: 22, minScore: 52 }, exit: { ...RULES_B.exit, maxHoldS: 25 } };

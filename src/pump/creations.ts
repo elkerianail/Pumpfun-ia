@@ -44,6 +44,9 @@ export class CreationFeed {
       onSignature: (signature, slot, failed, logs) => {
         if (!failed) this.accept(signature, "solana", { slot, logs });
       },
+      // Le temps gagné permet de s'abonner au token avant la confirmation de son premier bloc :
+      // les achats groupés du lancement arrivent alors par l'abonnement, gratuitement.
+      early: true,
     });
     this.timer = setInterval(() => void this.check(), this.o.checkEveryMs ?? 60_000);
   }

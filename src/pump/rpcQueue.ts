@@ -65,6 +65,8 @@ export class RpcQueue {
   throttled = 0;
   private readonly secrets: string[];
   private readonly intervalMs: number;
+  /** Écart actuel entre deux appels : s'allonge à chaque refus, revient doucement à la normale. */
+  private gapMs: number;
   private readonly maxConcurrent: number;
   private readonly timeoutMs: number;
   private readonly maxAttempts: number;
@@ -81,6 +83,7 @@ export class RpcQueue {
   constructor(private readonly o: RpcQueueOptions) {
     this.secrets = secretsOf(o.url);
     this.intervalMs = 1000 / (o.rps ?? 8);
+    this.gapMs = this.intervalMs;
     this.maxConcurrent = o.maxConcurrent ?? 10;
     this.timeoutMs = o.timeoutMs ?? 8000;
     this.maxAttempts = o.maxAttempts ?? 4;
@@ -147,7 +150,7 @@ export class RpcQueue {
         this.fail(job, "not_sent", blocked);
         continue;
       }
-      this.nextAt = Math.max(now, this.nextAt) + this.intervalMs;
+      this.nextAt = Math.max(now, this.nextAt) + this.gapMs;
       this.inFlight++;
       void this.send(job).finally(() => {
         this.inFlight--;
@@ -173,6 +176,7 @@ export class RpcQueue {
       }
       if (response.status >= 500) return this.retry(job, "http", `HTTP ${response.status}`);
       if (!response.ok) return this.fail(job, "http", `HTTP ${response.status}`);
+      this.gapMs = Math.max(this.intervalMs, this.gapMs * 0.985);
       this.o.onCredits?.(CREDITS[job.method] ?? 1);
       let body: { result?: unknown; error?: { code?: number; message?: string } };
       try {
@@ -208,6 +212,7 @@ export class RpcQueue {
   /** Un 429 concerne toute la file : on la met en pause, pas seulement cet appel. */
   private throttle(job: Job, detail: string, retryAfterMs = 0): void {
     this.throttled++;
+    this.gapMs = Math.min(this.intervalMs * 4, this.gapMs * 1.3);
     const wait = Math.min(15_000, Math.max(retryAfterMs || 0, 500 * 2 ** (job.attempts - 1)));
     this.pausedUntil = Math.max(this.pausedUntil, Date.now() + wait);
     this.retry(job, "rate_limited", detail);

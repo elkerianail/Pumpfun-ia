@@ -100,6 +100,8 @@ export interface RawTransaction {
     logMessages?: string[] | null;
     preTokenBalances?: TokenBalance[] | null;
     postTokenBalances?: TokenBalance[] | null;
+    preBalances?: number[] | null;
+    postBalances?: number[] | null;
   } | null;
   transaction: {
     signatures: string[];
@@ -391,6 +393,23 @@ export function decodeCreateEvent(body: Uint8Array): CreateEvent | null {
     if (error instanceof EndOfData) return null;
     throw error;
   }
+}
+
+/** Solde d'un compte avant et après la transaction, en lamports. Fourni même pour une transaction sans trade. */
+export function lamportsOf(tx: RawTransaction, address: string): { before: number; after: number } | null {
+  const i = accountKeys(tx).indexOf(address);
+  const [before, after] = [tx.meta?.preBalances?.[i], tx.meta?.postBalances?.[i]];
+  return before === undefined || after === undefined ? null : { before, after };
+}
+
+/** Programmes appelés directement par une transaction, sans les deux qui accompagnent presque tout. */
+export function programsOf(logs: readonly string[]): string[] {
+  const found = new Set<string>();
+  for (const line of logs) {
+    const id = /^Program (\w+) invoke \[1\]$/.exec(line)?.[1];
+    if (id && id !== "ComputeBudget111111111111111111111111111111" && id !== ZERO_KEY) found.add(id);
+  }
+  return [...found];
 }
 
 // ---------------------------------------------------------------- interne

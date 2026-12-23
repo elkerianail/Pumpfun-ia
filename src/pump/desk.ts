@@ -2,10 +2,10 @@
 // fournisseur et une seule file d'appels, même si Next.js charge ce module plusieurs fois.
 import { CreationFeed } from "./creations";
 import { measureReport, runDiagnostic, type DiagnosticOptions } from "./diagnostic";
-import { sleep, TradeFeed, type Creation, type FeedOptions, type Verification } from "./feed";
+import { TradeFeed, type Creation, type FeedOptions } from "./feed";
 import { CreditMeter, OutcomeCounter, UptimeMeter, type CreditState, type OutcomeState, type UptimeState } from "./measure";
 import { RpcQueue } from "./rpcQueue";
-import { screenCreation, screenFlow, screenLogs, type Verdict } from "./screen";
+import { screenCreation, screenLogs, type Verdict } from "./screen";
 import { ReliableSocket, type SocketLike, type SocketStatus } from "./socket";
 import { SolanaStream } from "./stream";
 
@@ -32,12 +32,6 @@ export interface SavedMeasure {
   checks: { ok: number; mismatch: number; examples: string[] };
 }
 
-export interface Inspection {
-  creation: Creation;
-  verification: Verification | null;
-  verdict: Verdict;
-}
-
 export class Desk {
   readonly rpc: RpcQueue;
   readonly stream: SolanaStream;
@@ -59,7 +53,7 @@ export class Desk {
   constructor(o: DeskOptions) {
     this.version = o.version ?? "";
     this.urls = [o.rpcUrl, ...(o.pumpPortalUrl ? [o.pumpPortalUrl] : [])];
-    this.credits = new CreditMeter(o.caps ?? { perHour: 8000, total: 200_000 });
+    this.credits = new CreditMeter(o.caps ?? { perHour: 8000, total: 900_000 });
     const connect = o.connect ? { connect: o.connect } : {};
     this.rpc = new RpcQueue({
       url: o.rpcUrl,
@@ -161,38 +155,16 @@ export class Desk {
     return [this.stream.socket.status(), ...(this.portal ? [this.portal.status()] : [])];
   }
 
-  /** Tri gratuit d'après les logs, puis lecture de la création si le token est encore candidat. */
-  async examine(signature: string): Promise<{ creation: Creation; verdict: Verdict }> {
+  /** Tri gratuit, d'après les logs de l'annonce. null : ils manquent ou sont coupés. */
+  sort(signature: string): { creation: Creation; verdict: Verdict } | null {
     const birth = this.births.get(signature);
-    this.births.delete(signature);
-    const quick = birth ? screenLogs(signature, birth.slot, birth.logs) : null;
-    if (quick) return quick;
-    const creation = await this.feed.readCreation(signature);
-    return { creation, verdict: screenCreation(creation) };
+    return birth ? screenLogs(signature, birth.slot, birth.logs) : null;
   }
 
-  /**
-   * Suit un token de l'annonce au verdict. Avec « pass », le token reste suivi : l'app applique alors
-   * sa règle d'entrée, puis appelle feed.unfollow(mint) si elle n'achète pas ou après la vente.
-   */
-  async inspect(signature: string, o: { decideAfterMs: number; deadlineMs?: number }): Promise<Inspection> {
-    const announcedAt = Date.now();
-    const first = await this.examine(signature);
-    const { creation } = first;
-    let { verdict } = first;
-    let verification: Verification | null = null;
-    if (creation.ok && verdict.kind === "follow") {
-      // Tous les trades seront lus de toute façon : autant les lire au fil de l'eau.
-      this.feed.follow(creation, { eager: true });
-      await sleep(Math.max(0, announcedAt + o.decideAfterMs - Date.now()));
-      if (this.feed.followed.includes(creation.create.mint)) {
-        verification = await this.feed.verify(creation.create.mint, o.deadlineMs ? { deadlineMs: o.deadlineMs } : {});
-        verdict = screenFlow(verification);
-      } else verdict = { kind: "blind", reason: "suivi interrompu par l'app" };
-      if (verdict.kind !== "pass") this.feed.unfollow(creation.create.mint);
-    }
-    if (this.started) this.outcomes.add(verdict); // un arrêt volontaire n'est pas un BLIND
-    return { creation, verification, verdict };
+  /** Lecture complète de la création, pour un crédit. */
+  async examine(signature: string): Promise<{ creation: Creation; verdict: Verdict }> {
+    const creation = await this.feed.readCreation(signature);
+    return { creation, verdict: screenCreation(creation) };
   }
 
   /** Texte du bouton « Diagnostic ». Dure 2 minutes. */

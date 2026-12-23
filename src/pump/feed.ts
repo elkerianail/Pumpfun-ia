@@ -1,14 +1,17 @@
-// Suivi des trades de chaque token.
+// Suivi des trades de chaque token, en payant le moins possible.
 //
-// 1. En direct, chaque trade est lu dans les logs de l'annonce, sans rien payer.
-// 2. Logs absents, tronqués ou douteux : la transaction complète est lue, pour un crédit.
-// 3. Au moment de décider, deux preuves indépendantes : tous les trades de la liste officielle
-//    getSignaturesForAddress sont lus, et leur suite va de la création jusqu'à l'état réel de la
-//    courbe sur la blockchain. Une coupure ou une liste en retard ne passe donc pas inaperçue.
+// Mesuré sur 10 vrais tokens le 23 décembre 2026 : 1 059 transactions pour 17 trades. Le reste vient
+// de robots qui citent la courbe sans acheter. Tout relire coûterait 100 crédits par token.
+//
+// 1. En direct, chaque transaction est lue dans les logs de l'annonce, sans rien payer.
+// 2. Au moment de décider, les trades connus doivent s'enchaîner, réserve après réserve, de la création
+//    jusqu'à l'état réel de la courbe sur la blockchain. Si oui, rien ne manque et rien n'est payé.
+// 3. Sinon, et seulement là où la suite est rompue, les transactions manquantes sont cherchées par
+//    dichotomie : le solde en SOL de la courbe montre entre lesquelles un trade se cache.
 import { base64Decode } from "./base58";
 import {
   analyzeCreation, decodeBondingCurve, decodeMintAuthorities, eventsFromLogs, extractPumpEvents, identity,
-  logAgreement, matchesBalances, sameTrades,
+  lamportsOf, logAgreement, matchesBalances, programsOf, sameTrades,
   type BondingCurveState, type CreateEvent, type CreationAnalysis, type PumpEvents, type RawTransaction,
 } from "./events";
 import { describe, type CallOptions, type Priority, type RpcQueue } from "./rpcQueue";
@@ -21,13 +24,15 @@ export interface FeedOptions {
   stream?: SolanaStream;
   onTrade?: (mint: string, trade: FeedTrade) => void;
   onCurve?: (mint: string, state: BondingCurveState, slot: number) => void;
-  /** Lectures payantes par token. Au-delà il est BLIND : il viderait le quota à lui seul. */
+  /** Chaque transaction lue en entier, pour les statistiques de la preuve. */
+  onRead?: (tx: RawTransaction, events: PumpEvents) => void;
+  /** Lectures payantes par vérification. Au-delà le token est BLIND : il viderait le quota à lui seul. */
   maxPaidReads?: number;
   /** Transactions suivies par token, toutes sources confondues. */
   maxTransactions?: number;
   /** Attentes successives pour une transaction pas encore confirmée. */
   absentWaitsMs?: readonly number[];
-  /** Attente avant la seconde lecture quand la première laisse un trou. */
+  /** Attente avant un nouveau regard : les derniers messages arrivent parfois dans le désordre. */
   secondLookMs?: number;
   /** Une transaction lue dans les logs sur N est relue en entier pour comparer. 0 : jamais. */
   checkEvery?: number;
@@ -49,25 +54,47 @@ export interface Coverage {
 }
 
 export interface Verification {
-  /** true : tous les trades listés sont lus et s'enchaînent. Sinon `reason` dit pourquoi. */
+  /** true : les trades s'enchaînent de la création à l'état réel de la courbe. Sinon `reason` dit pourquoi. */
   complete: boolean;
   reason: string;
   /** Dernier slot couvert par la vérification. */
   asOfSlot: number;
   snapshot: TokenSnapshot;
   coverage: Coverage;
+  /** Transactions payées pour cette vérification. 0 : le direct a suffi. */
+  paid: number;
   ms: number;
 }
 
-type Read = { ok: true; events: PumpEvents } | { ok: false; reason: string };
+export interface VerifyOptions {
+  deadlineMs?: number;
+  volumeFrom?: number;
+  /** « gratuit » : aucun crédit. « trous » : seulement ce qui manque. « tout » : chaque transaction, pour la preuve. */
+  effort?: "gratuit" | "trous" | "tout";
+  maxReads?: number;
+}
+
+type Read = { ok: true; events: PumpEvents; curve: string; sol: Entry["sol"] } | { ok: false; reason: string };
 
 interface Entry {
+  signature: string;
   slot: number;
+  /** Place dans la liste officielle, de la plus ancienne à la plus récente. */
+  rank: number;
   live: boolean;
+  /** Tous ses trades sont connus, par des logs complets ou par la transaction entière. */
   read: boolean;
   fromLogs: boolean;
   reason: string;
+  /** Solde de la courbe avant et après, en lamports. Connu seulement si la transaction a été lue. */
+  sol: { before: number; after: number } | null;
   job: Promise<void> | null;
+}
+
+/** Endroit où la suite des réserves est rompue. */
+interface Hole {
+  reason: string;
+  breaks: { from: number; to: number }[];
 }
 
 interface Token {
@@ -83,13 +110,20 @@ interface Token {
   /** Signature la plus récente de la dernière liste reçue. */
   newest: string;
   priority: Priority;
-  eager: boolean;
+  /** Fenêtre d'achat passée : seul le prix compte encore. */
+  priceOnly: boolean;
+  /** Demandé, mais le diagnostic suit encore les trades de ce token. */
+  priceSoon: boolean;
   paidReads: number;
   entries: Map<string, Entry>;
   listed: Set<string>;
   trades: Map<string, FeedTrade>;
   state: { value: BondingCurveState; slot: number } | null;
   liveFrom: number | null;
+  /** L'abonnement marchait avant la confirmation de la création : rien ne peut manquer au départ. */
+  inTime: boolean;
+  judged: boolean;
+  priceLinks: number;
 }
 
 interface SignatureInfo {
@@ -100,13 +134,19 @@ interface SignatureInfo {
 
 const TOO_BUSY = "token trop actif pour le quota";
 const PAGE = 1000;
-const CACHE = 3000;
+const CACHE = 800;
 
 export class TradeFeed {
   /** Contrôle permanent : trades décodés contre soldes de tokens de la même transaction. */
   readonly checks = { ok: 0, mismatch: 0, examples: [] as string[] };
-  /** D'où viennent les transactions lues. `truncated` : logs coupés par le fournisseur. */
-  readonly sources = { logs: 0, rpc: 0, truncated: 0 };
+  /** D'où viennent les transactions lues. `noise` : sans trade. `truncated` : logs coupés par le fournisseur. */
+  readonly sources = { logs: 0, noise: 0, failed: 0, rpc: 0, truncated: 0 };
+  /** Comment les tokens sont vérifiés, et ce qui arrive juste après une création. */
+  readonly facts = {
+    free: 0, mended: 0, lost: 0, reads: 0, inTime: 0, late: 0,
+    /** Transactions entendues par bloc après la création : même bloc, 1 à 2, 3 à 10, ensuite. */
+    noiseAt: [0, 0, 0, 0], tradesAt: [0, 0, 0, 0], programs: new Map<string, number>(),
+  };
   /** Fiabilité des logs, comparés aux transactions lues en entier. Un écart est corrigé aussitôt. */
   readonly logs = { same: 0, none: 0, cut: 0, different: 0 };
   /** Événements pump.fun reconnus mais indéchiffrables : doit rester à 0. */
@@ -123,7 +163,7 @@ export class TradeFeed {
   constructor(private readonly o: FeedOptions) {
     this.absentWaits = o.absentWaitsMs ?? [400, 700, 1200, 2000, 3500, 6000];
     this.maxTransactions = o.maxTransactions ?? 5000;
-    this.maxPaidReads = o.maxPaidReads ?? 600;
+    this.maxPaidReads = o.maxPaidReads ?? 120;
   }
 
   get followed(): string[] {
@@ -204,113 +244,213 @@ export class TradeFeed {
     return authorities ? { ok: true, authorities } : { ok: false, reason: "compte illisible" };
   }
 
-  /**
-   * Suit un token. Avec `eager`, chaque trade est lu dès son annonce : décision rapide.
-   * Sinon les annonces sont notées sans rien coûter, et lues seulement par `verify`.
-   */
-  follow(
-    creation: Extract<Creation, { ok: true }>,
-    o: { priority?: Priority; eager?: boolean; by?: string } = {},
-  ): void {
+  /** Suit un token. Rien n'est payé tant que `verify` n'est pas appelé. */
+  follow(creation: Extract<Creation, { ok: true }>, o: { priority?: Priority; by?: string } = {}): void {
     const { create, analysis, signature } = creation;
     const known = this.tokens.get(create.mint);
     if (known) {
       known.by.add(o.by ?? "app");
       known.priority = o.priority ?? known.priority;
-      known.eager = o.eager ?? known.eager;
-      if (known.eager) for (const s of known.entries.keys()) void this.read(known, s);
       return;
     }
     const token: Token = {
       mint: create.mint, curve: create.bondingCurve, create, by: new Set([o.by ?? "app"]),
       creationSlot: analysis.slot, creationSignature: signature, checkpoint: signature, newest: signature,
-      priority: o.priority ?? 1, eager: o.eager ?? false, paidReads: 0,
-      entries: new Map(), listed: new Set(), trades: new Map(), state: null, liveFrom: null,
+      priority: o.priority ?? 1, priceOnly: false, priceSoon: false, paidReads: 0,
+      entries: new Map(), listed: new Set(), trades: new Map(), state: null, liveFrom: null, inTime: false, judged: false, priceLinks: 0,
     };
     this.tokens.set(create.mint, token);
     this.keep(token, analysis);
     this.o.stream?.watch(token.curve, {
-      onActive: (slot) => {
-        token.liveFrom ??= slot;
-        if (token.eager) void this.list(token); // rattrapage après une coupure
-      },
-      onSignature: (sig, slot, failed, logs) => {
-        if (!failed) this.learn(token, sig, slot, true, logs);
-      },
+      onActive: (slot) => void (token.liveFrom ??= slot),
+      onSignature: (sig, slot, failed, logs) => this.hear(token, sig, slot, failed, logs),
       onAccount: (data, slot) => this.setCurve(token, data, slot),
+      // Après une coupure, le compte n'est renvoyé qu'au prochain trade : on demande le prix actuel.
+      onAccountActive: () => {
+        if (token.priceLinks++ > 0 && token.priority < 2) void this.refreshCurve(token.mint);
+      },
     });
+  }
+
+  /** Relit la création en entier : autorités du token, et contrôle de ce que disaient ses logs. */
+  async confirmCreation(mint: string): Promise<Creation> {
+    const token = this.tokens.get(mint);
+    if (!token) throw new Error("token non suivi : appeler follow() d'abord");
+    const creation = await this.readCreation(token.creationSignature);
+    if (creation.ok && !token.priceOnly) {
+      this.settle(token, creation.analysis.slot);
+      this.keep(token, creation.analysis);
+    }
+    return creation;
+  }
+
+  setPriority(mint: string, priority: Priority): void {
+    const token = this.tokens.get(mint);
+    if (token) token.priority = priority;
+  }
+
+  /** On garde le prix, on arrête de recevoir chaque transaction. */
+  priceOnly(mint: string): void {
+    const token = this.tokens.get(mint);
+    if (!token) return;
+    token.priceSoon = true;
+    this.lighten(token);
+  }
+
+  private lighten(token: Token): void {
+    if (token.priceOnly || !token.priceSoon || token.by.size > 1) return;
+    token.priceOnly = true;
+    token.entries.clear();
+    token.listed.clear();
+    token.trades.clear();
+    this.o.stream?.hush(token.curve);
   }
 
   unfollow(mint: string, by = "app"): void {
     const token = this.tokens.get(mint);
     if (!token) return;
     token.by.delete(by);
-    if (token.by.size > 0) return;
+    if (token.by.size > 0) return this.lighten(token);
     this.tokens.delete(mint);
     this.o.stream?.unwatch(token.curve);
   }
 
   /** À appeler juste avant toute décision. Ne rend jamais un état incomplet sans le dire. */
-  async verify(mint: string, o: { deadlineMs?: number; volumeFrom?: number } = {}): Promise<Verification> {
+  async verify(mint: string, o: VerifyOptions = {}): Promise<Verification> {
     const token = this.tokens.get(mint);
     if (!token) throw new Error("token non suivi : appeler follow() d'abord");
     const startedAt = Date.now();
     const deadline = startedAt + (o.deadlineMs ?? 30_000);
+    const before = token.paidReads;
+    const effort = o.effort ?? "trous";
+    if (!token.judged && !token.inTime) this.facts.late++;
+    token.judged = true;
     let reason = "";
-    let state: TokenSnapshot;
-    for (let looks = 1; ; ) {
-      // L'état de la courbe AVANT la liste : la liste, demandée ensuite, doit donc aller jusque-là.
-      const curve = await within(this.locate(token), deadline, "courbe lue trop lentement");
-      const target = token.state;
-      reason = curve || (await within(this.list(token), deadline, "liste des trades trop lente"));
-      if (!reason) {
-        const jobs = [...token.listed].map((s) => this.read(token, s));
-        await within(Promise.all(jobs).then(() => ""), deadline, "");
-        const missing = [...token.listed].filter((s) => !token.entries.get(s)!.read);
-        if (missing.length > 0) {
-          const why = token.entries.get(missing[0]!)!.reason || "lecture trop lente";
-          reason = `${missing.length} transaction(s) non lue(s) sur ${token.listed.size} : ${why}`;
-        }
+    if (effort === "tout") reason = await this.readAll(token, deadline);
+    else {
+      let hole = this.hole(token);
+      for (let i = 0; hole && i < 3 && this.o.stream?.healthy && token.liveFrom !== null; i++) {
+        await sleep(this.o.secondLookMs ?? 250);
+        hole = this.hole(token);
       }
-      const listed = [...token.trades.values()].filter(
-        (t) => t.signature === token.creationSignature || token.listed.has(t.signature),
-      );
-      state = snapshot(token.create, token.creationSlot, listed, { fromTimestamp: o.volumeFrom ?? 0 });
-      let reread = false;
-      if (!reason && !state.complete) {
-        reason = `au moins ${state.gaps} trade(s) manquant(s) dans la suite des réserves`;
-        reread = this.distrustLogs(token, state.breaks);
-      }
-      if (!reason && target) {
-        const end = endAt(token, listed, target.slot);
-        if (end.reserve !== target.value.virtualTokenReserves) {
-          reason = target.value.complete ? "courbe terminée" : "la courbe a bougé sans que le trade soit listé";
-          reread = this.distrustLogs(token, [{ from: end.slot, to: target.slot }]);
-        }
-      }
-      if (!reason || Date.now() >= deadline || reason.includes(TOO_BUSY)) break;
-      // Des trades venaient de logs incomplets : on recommence tout de suite, tant que ça avance.
-      if (reread) continue;
-      if (looks++ === 2) break;
-      await sleep(this.o.secondLookMs ?? 800);
+      if (hole) reason = effort === "gratuit" ? hole.reason : await this.mend(token, deadline, o.maxReads ?? this.maxPaidReads);
     }
+    const paid = token.paidReads - before;
+    this.facts.reads += paid;
+    if (effort !== "tout") this.facts[reason ? "lost" : paid > 0 ? "mended" : "free"]++;
     if (!reason) token.checkpoint = token.newest;
+    const trades = [...token.trades.values()];
     return {
       complete: reason === "",
       reason,
-      asOfSlot: Math.max(token.creationSlot, ...[...token.listed].map((s) => token.entries.get(s)!.slot)),
-      snapshot: state,
+      asOfSlot: Math.max(token.creationSlot, token.state?.slot ?? 0, ...trades.map((t) => t.slot)),
+      snapshot: snapshot(token.create, token.creationSlot, trades, { fromTimestamp: o.volumeFrom ?? 0 }),
       coverage: this.coverage(token),
+      paid,
       ms: Date.now() - startedAt,
     };
   }
 
+  /** Compare les transactions entendues en direct à la liste officielle, pour un crédit. null : liste non lue. */
+  async audit(mint: string): Promise<Coverage | null> {
+    const token = this.tokens.get(mint);
+    return !token || token.priceOnly || (await this.list(token)) ? null : this.coverage(token);
+  }
+
   // -------------------------------------------------------------- interne
 
-  /** Donne un état certain de la courbe à un slot connu. Gratuit si le direct en a fourni un. */
-  private async locate(token: Token): Promise<string> {
-    if (token.state && this.o.stream?.healthy) return "";
-    return this.refreshCurve(token.mint);
+  /** null : les trades connus s'enchaînent de la création jusqu'à l'état réel de la courbe. */
+  private hole(token: Token): Hole | null {
+    const trades = [...token.trades.values()];
+    const chain = chainTrades(trades, token.create.virtualTokenReserves);
+    if (!chain.complete) return { reason: `au moins ${chain.gaps} trade(s) manquant(s) dans la suite des réserves`, breaks: chain.breaks };
+    const target = token.state;
+    if (!target) return { reason: "état de la courbe inconnu", breaks: [] };
+    const end = endAt(token, trades, target.slot);
+    if (end.reserve === target.value.virtualTokenReserves) return null;
+    return {
+      reason: target.value.complete ? "courbe terminée" : "la courbe a bougé sans que le trade soit vu",
+      breaks: [{ from: end.slot, to: target.slot }],
+    };
+  }
+
+  /** Cherche les trades manquants en lisant le moins de transactions possible. Rend un motif s'il reste un trou. */
+  private async mend(token: Token, deadline: number, maxReads: number): Promise<string> {
+    if (!token.state || !this.o.stream?.healthy) {
+      const why = await within(this.refreshCurve(token.mint), deadline, "courbe lue trop lentement");
+      if (why) return why;
+      if (!this.hole(token)) return "";
+    }
+    const budget = { left: maxReads };
+    for (let lists = 0; ; lists++) {
+      const why = await within(this.list(token), deadline, "liste des trades trop lente");
+      if (why) return why;
+      const reason = await this.fill(token, deadline, maxReads, budget);
+      // La liste est parfois en retard de quelques blocs sur le direct : on la redemande avant d'abandonner.
+      if (!reason || lists === 2 || budget.left <= 0 || Date.now() + 1500 > deadline) return reason;
+      await sleep(1000);
+      if (!this.hole(token)) return "";
+    }
+  }
+
+  /** Lit ce qui manque dans la liste reçue. */
+  private async fill(token: Token, deadline: number, maxReads: number, budget: { left: number }): Promise<string> {
+    for (let pass = 0; ; pass++) {
+      const hole = this.hole(token);
+      if (!hole) return "";
+      const inside = [...token.entries.values()]
+        .filter((e) => hole.breaks.some((b) => e.slot >= b.from && e.slot <= b.to))
+        .sort((a, b) => a.rank - b.rank);
+      let todo = inside.filter((e) => !e.read);
+      if (todo.length === 0) {
+        // Tout semble lu : ce qui venait des logs à cet endroit est relu en entier.
+        todo = inside.filter((e) => e.fromLogs);
+        for (const e of todo) e.read = e.fromLogs = false;
+      }
+      if (todo.length === 0) return hole.reason;
+      for (const e of todo) e.reason = "";
+      const had = budget.left;
+      await this.search(token, todo, budget, deadline, pass > 0);
+      if (!this.hole(token)) return "";
+      if (Date.now() >= deadline) return "lecture trop lente";
+      if (budget.left <= 0) return `${TOO_BUSY}, plus de ${maxReads} transactions à relire`;
+      if (budget.left === had) return todo.find((e) => !e.read)?.reason || hole.reason;
+    }
+  }
+
+  /**
+   * Lit d'abord les deux bouts et quelques points au milieu. Entre deux lectures où le solde en SOL de la
+   * courbe est le même, il n'y a pas de trade : inutile de payer. Avec `all`, lit tout.
+   */
+  private async search(token: Token, list: Entry[], budget: { left: number }, deadline: number, all: boolean): Promise<void> {
+    let spans = [list];
+    while (spans.length > 0 && budget.left > 0 && Date.now() < deadline) {
+      const picks = new Set(spans.flatMap((span) => (all ? span : spread(span, 8))));
+      const wanted = [...picks].filter((e) => !e.read && !e.reason).slice(0, budget.left);
+      if (wanted.length === 0) return;
+      budget.left -= wanted.length;
+      await within(Promise.all(wanted.map((e) => this.read(token, e))).then(() => ""), deadline, "");
+      if (all || !this.hole(token)) return;
+      spans = spans.flatMap(changed);
+    }
+  }
+
+  /** Preuve complète : chaque transaction listée est lue, puis la suite doit mener à l'état de la courbe. */
+  private async readAll(token: Token, deadline: number): Promise<string> {
+    for (let looks = 1; ; looks++) {
+      // L'état de la courbe AVANT la liste : la liste, demandée ensuite, doit donc aller jusque-là.
+      let reason = await within(this.refreshCurve(token.mint), deadline, "courbe lue trop lentement");
+      reason ||= await within(this.list(token), deadline, "liste des trades trop lente");
+      if (!reason) {
+        const all = [...token.listed].map((s) => token.entries.get(s)!);
+        await within(Promise.all(all.map((e) => this.read(token, e))).then(() => ""), deadline, "");
+        const missing = all.filter((e) => !e.read);
+        if (missing.length > 0) reason = `${missing.length} transaction(s) non lue(s) sur ${all.length} : ${missing[0]!.reason || "lecture trop lente"}`;
+      }
+      reason ||= this.hole(token)?.reason ?? "";
+      if (!reason || looks === 2 || Date.now() >= deadline || reason.includes(TOO_BUSY)) return reason;
+      await sleep(this.o.secondLookMs ?? 800);
+    }
   }
 
   /** Relit la liste officielle des transactions de la courbe. Rend un motif en cas d'échec. */
@@ -325,11 +465,12 @@ export class TradeFeed {
       if (!r.ok) return `liste des trades non lue : ${describe(r)}`;
       const infos = r.value ?? [];
       if (page === 0 && infos[0]) token.newest = infos[0].signature;
-      for (const info of infos) {
-        if (info.err != null) continue;
+      infos.forEach((info, i) => {
+        if (info.err != null) return;
         token.listed.add(info.signature);
-        this.learn(token, info.signature, info.slot, false);
-      }
+        // La liste va de la plus récente à la plus ancienne, y compris à l'intérieur d'un bloc.
+        this.entry(token, info.signature, info.slot).rank = info.slot * 10_000 - page * PAGE - i;
+      });
       if (token.listed.size > this.maxTransactions) break;
       if (infos.length < PAGE) return "";
       before = infos[infos.length - 1]!.signature;
@@ -337,24 +478,51 @@ export class TradeFeed {
     return `${TOO_BUSY}, plus de ${this.maxTransactions} transactions`;
   }
 
-  private learn(token: Token, signature: string, slot: number, live: boolean, logs?: readonly string[]): void {
+  private entry(token: Token, signature: string, slot: number): Entry {
     let entry = token.entries.get(signature);
     if (!entry) {
-      entry = { slot, live, read: false, fromLogs: false, reason: "", job: null };
+      entry = { signature, slot, rank: slot * 10_000, live: false, read: false, fromLogs: false, reason: "", sol: null, job: null };
       token.entries.set(signature, entry);
     }
-    entry.live ||= live;
-    if (logs && !entry.read) this.readLogs(token, entry, signature, logs);
-    if (token.eager) void this.read(token, signature);
+    return entry;
   }
 
-  /** Gratuit. En cas de doute on ne conclut rien : la transaction complète sera lue. */
-  private readLogs(token: Token, entry: Entry, signature: string, logs: readonly string[]): void {
-    const events = eventsFromLogs(signature, entry.slot, logs);
-    if (events.truncated) this.sources.truncated++;
-    if (events.truncated || events.undecoded > 0 || !events.trades.some((t) => t.mint === token.mint)) return;
+  /** Transaction annoncée en direct. */
+  private hear(token: Token, signature: string, slot: number, failed: boolean, logs: readonly string[]): void {
+    if (token.priceOnly) return;
+    if (failed) return void this.sources.failed++;
+    if (signature === token.creationSignature) {
+      token.inTime = true;
+      this.facts.inTime++;
+      return this.settle(token, slot);
+    }
+    const entry = this.entry(token, signature, slot);
+    entry.live = true;
+    if (!entry.read && logs.length > 0) this.readLogs(token, entry, logs);
+  }
+
+  /** La création a été confirmée, parfois dans un autre bloc que celui de la première annonce. */
+  private settle(token: Token, slot: number): void {
+    if (slot === token.creationSlot) return;
+    for (const t of token.trades.values()) if (t.signature === token.creationSignature) t.slot = slot;
+    token.creationSlot = slot;
+  }
+
+  /** Gratuit. Des logs complets disent tout, même l'absence de trade : la suite des réserves le confirmera. */
+  private readLogs(token: Token, entry: Entry, logs: readonly string[]): void {
+    const events = eventsFromLogs(entry.signature, entry.slot, logs);
+    const mine = events.trades.some((t) => t.mint === token.mint);
+    const late = entry.slot - token.creationSlot;
+    this.facts[mine ? "tradesAt" : "noiseAt"][late <= 0 ? 0 : late <= 2 ? 1 : late <= 10 ? 2 : 3]!++;
+    if (!mine) for (const id of programsOf(logs)) this.facts.programs.set(id, (this.facts.programs.get(id) ?? 0) + 1);
+    if (events.truncated || events.undecoded > 0) {
+      this.sources.truncated++;
+      if (mine) this.keep(token, events); // ces trades-là sont sûrs, mais il en manque peut-être d'autres
+      return;
+    }
     entry.read = true;
     entry.fromLogs = true;
+    if (!mine) return void this.sources.noise++;
     this.sources.logs++;
     this.keep(token, events);
     const every = this.o.checkEvery ?? 25;
@@ -368,36 +536,17 @@ export class TradeFeed {
     this.keep(token, r.events); // contrôle les soldes, et ajoute ce que les logs auraient oublié
   }
 
-  /**
-   * Il manque un trade alors que tout semble lu : ce qui venait des logs à cet endroit sera relu en
-   * entier. Rend false s'il n'y a plus rien à relire.
-   */
-  private distrustLogs(token: Token, breaks: TokenSnapshot["breaks"]): boolean {
-    let found = false;
-    for (const entry of token.entries.values()) {
-      if (!entry.fromLogs || !breaks.some((b) => entry.slot >= b.from && entry.slot <= b.to)) continue;
-      entry.read = false;
-      entry.fromLogs = false;
-      found = true;
-    }
-    return found;
-  }
-
-  private read(token: Token, signature: string): Promise<void> {
-    const entry = token.entries.get(signature)!;
+  private read(token: Token, entry: Entry): Promise<void> {
     if (entry.read) return Promise.resolve();
     if (entry.job) return entry.job;
-    if (token.paidReads >= this.maxPaidReads) {
-      entry.reason = `${TOO_BUSY}, plus de ${this.maxPaidReads} lectures payantes`;
-      return Promise.resolve();
-    }
     token.paidReads++;
-    entry.job = this.fetch(token, signature).then((r) => {
+    entry.job = this.fetch(token, entry.signature).then((r) => {
       entry.job = null;
       if (!r.ok) entry.reason = r.reason;
       else if (!r.events.readable) entry.reason = "instructions internes absentes";
       else {
         entry.read = true;
+        entry.sol = r.curve === token.curve ? r.sol : null;
         this.keep(token, r.events);
       }
     });
@@ -434,7 +583,8 @@ export class TradeFeed {
       this.sources.rpc++;
       const logs = logAgreement(r.tx, events);
       if (logs) this.logs[logs]++;
-      return { ok: true, events };
+      this.notify(() => this.o.onRead?.(r.tx, events));
+      return { ok: true, events, curve: token.curve, sol: lamportsOf(r.tx, token.curve) };
     });
     this.cache.set(signature, job);
     if (this.cache.size > CACHE) this.cache.delete(this.cache.keys().next().value!);
@@ -442,6 +592,7 @@ export class TradeFeed {
   }
 
   private keep(token: Token, events: PumpEvents): void {
+    if (token.priceOnly) return;
     const match = matchesBalances(events, token.mint, token.curve);
     if (match !== null) this.count(match, events.signature);
     const times = new Map<string, number>();
@@ -482,6 +633,25 @@ export class TradeFeed {
     }
     return out;
   }
+}
+
+/** `n` éléments répartis d'un bout à l'autre, les deux bouts compris. */
+function spread(span: Entry[], n: number): Entry[] {
+  if (span.length <= n) return span;
+  return Array.from({ length: n }, (_, i) => span[Math.round((i * (span.length - 1)) / (n - 1))]!);
+}
+
+/** Morceaux non lus entre deux lectures où le solde de la courbe a changé, ou n'est pas connu. */
+function changed(span: Entry[]): Entry[][] {
+  const out: Entry[][] = [];
+  let left = -1;
+  for (let i = 0; i <= span.length; i++) {
+    if (i < span.length && !span[i]!.sol) continue;
+    const [a, b] = [span[left]?.sol, span[i]?.sol];
+    if (i - left > 1 && !(a && b && a.after === b.before)) out.push(span.slice(left + 1, i));
+    left = i;
+  }
+  return out.filter((s) => s.some((e) => !e.read));
 }
 
 /** Réserve de tokens de la courbe à la fin d'un slot, d'après les trades connus. */

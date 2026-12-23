@@ -144,6 +144,17 @@ console.log("  ", (await text("#c-fiabilite .col:last-child")).slice(0, 330));
 assert.match(await text("#c-fiabilite .col:last-child"), /1 coupure/);
 await noSecret("fiabilité");
 
+step("rythme changé pendant la mesure");
+await page.click("#roue");
+assert.equal(await text('#fiche [data-do="rythme"][aria-pressed="true"]'), "8 h");
+await page.click('#fiche [data-do="rythme"][data-id="3"]');
+await page.waitForTimeout(300);
+assert.equal(await text('#fiche [data-do="rythme"][aria-pressed="true"]'), "3 h");
+await page.screenshot({ path: "captures/reel-rythme.png" });
+await page.click('#fiche [data-do="fermer"]');
+await go("fiabilite");
+assert.match(await text("#c-fiabilite"), /moins de 11 111/);
+
 step("téléphone verrouillé 30 secondes");
 // Rien ne s'exécute pendant ce temps, comme sur un téléphone en veille. Le réseau tombe au milieu.
 await go("direct");
@@ -187,6 +198,7 @@ await page.waitForTimeout(300);
 const report: string = await page.evaluate(() => navigator.clipboard.readText());
 console.log(report.split("\n").map((l) => `   | ${l}`).join("\n"));
 assert.ok(!report.includes(SECRET) && !report.includes("localhost:"));
+assert.match(report, /Rythme : 3 h par jour, 10400 crédits/);
 await page.click("#roue");
 await page.click('#fiche [data-do="arreter"]');
 await until("arrêt", async () => (await text("#etat")) === "À l'arrêt", 25_000);

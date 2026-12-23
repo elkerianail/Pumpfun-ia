@@ -10,6 +10,19 @@ export interface WatchHandlers {
   onSignature?: (signature: string, slot: number, failed: boolean, logs: readonly string[]) => void;
   /** Fourni : on s'abonne aussi au compte lui-même. */
   onAccount?: (data: Uint8Array, slot: number) => void;
+  /** Le suivi du compte vient de commencer, ou de reprendre après une coupure. */
+  onAccountActive?: () => void;
+  /**
+   * Annonces dès le traitement du bloc, sans attendre sa confirmation, donc un ou deux blocs plus tôt.
+   * Une annonce sur mille environ peut être annulée ensuite.
+   */
+  early?: boolean;
+}
+
+/** Messages et octets reçus par usage. Helius facture les octets. */
+export interface Traffic {
+  messages: number;
+  bytes: number;
 }
 
 type Kind = "slot" | "logs" | "account";
@@ -40,6 +53,9 @@ export class SolanaStream {
   /** Abonnements refusés par le fournisseur. */
   readonly refused: string[] = [];
   private id = 0;
+  readonly traffic: Record<"battement" | "créations" | "trades" | "prix", Traffic> = {
+    battement: { messages: 0, bytes: 0 }, créations: { messages: 0, bytes: 0 }, trades: { messages: 0, bytes: 0 }, prix: { messages: 0, bytes: 0 },
+  };
   private readonly watches = new Map<string, WatchHandlers>();
   private readonly pending = new Map<number, Route>();
   private readonly routes = new Map<number, Route>();
@@ -60,7 +76,7 @@ export class SolanaStream {
         this.subscribe({ kind: "slot", address: "" });
         for (const [address, handlers] of this.watches) this.subscribeAll(address, handlers);
       },
-      onMessage: (message) => this.receive(message as Message),
+      onMessage: (message, bytes) => this.receive(message as Message, bytes),
     });
   }
 
@@ -83,18 +99,29 @@ export class SolanaStream {
     }
   }
 
+  /** Ne garde que le prix : les transactions de l'adresse n'arrivent plus, et ne coûtent plus rien. */
+  hush(address: string): void {
+    const handlers = this.watches.get(address);
+    if (!handlers?.onSignature) return;
+    const { onSignature: _, onActive: __, ...rest } = handlers;
+    this.watches.set(address, rest);
+    for (const [subscription, route] of this.routes) {
+      if (route.address === address && route.kind === "logs") this.unsubscribe("logs", subscription);
+    }
+  }
+
   get watched(): number {
     return this.watches.size;
   }
 
   private subscribeAll(address: string, handlers: WatchHandlers): void {
+    if (handlers.onSignature) this.subscribe({ kind: "logs", address }, handlers.early);
     if (handlers.onAccount) this.subscribe({ kind: "account", address });
-    if (handlers.onSignature) this.subscribe({ kind: "logs", address });
   }
 
-  private subscribe(route: Route): void {
+  private subscribe(route: Route, early = false): void {
     const id = ++this.id;
-    const commitment = "confirmed";
+    const commitment = early ? "processed" : "confirmed";
     const params =
       route.kind === "slot" ? undefined
       : route.kind === "logs" ? [{ mentions: [route.address] }, { commitment }]
@@ -108,12 +135,15 @@ export class SolanaStream {
     this.socket.send({ jsonrpc: "2.0", id: ++this.id, method: `${kind}Unsubscribe`, params: [subscription] });
   }
 
-  private receive(m: Message | null): void {
+  private receive(m: Message | null, bytes: number): void {
     if (!m) return;
     if (m.id !== undefined) return this.acknowledge(m, m.id);
     const route = this.routes.get(m.params?.subscription ?? -1);
     const result = m.params?.result;
     if (!route || !result) return;
+    const use = route.kind === "slot" ? "battement" : route.kind === "account" ? "prix" : this.watches.get(route.address)?.early ? "créations" : "trades";
+    this.traffic[use].messages++;
+    this.traffic[use].bytes += bytes;
     if (route.kind === "slot") {
       this.slot = Math.max(this.slot, result.slot ?? 0);
       return;
@@ -139,11 +169,13 @@ export class SolanaStream {
       if (this.refused.length > 50) this.refused.shift();
       return;
     }
-    if (route.kind !== "slot" && !this.watches.has(route.address)) {
+    const watch = this.watches.get(route.address);
+    if (route.kind !== "slot" && !(route.kind === "logs" ? watch?.onSignature : watch)) {
       return this.unsubscribe(route.kind, m.result); // abandonné pendant l'attente
     }
     this.routes.set(m.result, route);
-    if (route.kind === "logs") this.watches.get(route.address)?.onActive?.(this.slot);
+    if (route.kind === "logs") watch?.onActive?.(this.slot);
+    if (route.kind === "account") watch?.onAccountActive?.();
   }
 }
 

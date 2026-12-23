@@ -33,7 +33,7 @@ export function demoStart(rules: Rules, now: number): { saved: SavedRun; recordi
       uptime: { startedAt: now - 20 * HOUR, lastTick: now, activeMs: 19.52 * HOUR, gaps: [{ from: now - 9 * HOUR, to: now - 8.71 * HOUR }, { from: now - 3 * HOUR, to: now - 2.81 * HOUR }] },
       outcomes: {
         excluded: { Mayhem: 1874, "pas coté en SOL": 31 }, killedAtCreation: { dev: 118, "achats groupés": 73 }, killedOnFlow: { "top 10": 19, dev: 4 },
-        blind: { "N transaction(s) non lue(s) sur N : lecture trop lente": 11 }, passed: recordings.length,
+        blind: { "N transaction(s) non lue(s) sur N : lecture trop lente": 11 }, ignored: 1260, quiet: 655, passed: recordings.length,
       },
       credits: { total: 24_260, minutes: Array.from({ length: 60 }, (_, i) => [minute - 59 + i, 14 + rnd() * 13] as [number, number]) },
       checks: { ok: 1386, mismatch: 0, examples: [] },

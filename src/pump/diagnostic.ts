@@ -2,6 +2,7 @@
 import type { Creation } from "./feed";
 import { sleep } from "./feed";
 import type { Desk } from "./desk";
+import { topOf } from "./proof";
 import { redact, secretsOf } from "./redact";
 import { describe } from "./rpcQueue";
 import { screenCreation } from "./screen";
@@ -45,14 +46,14 @@ export async function runDiagnostic(desk: Desk, o: DiagnosticOptions = {}): Prom
     );
     await sleep(Math.max(0, announcedAt + verifyAfterMs - Date.now()));
     const v = await desk.feed.verify(create.mint);
+    const c = await desk.feed.audit(create.mint);
     desk.feed.unfollow(create.mint, "diagnostic");
-    const c = v.coverage;
     blocks[rank] = [
       `${rank + 1}. ${create.mint.slice(0, 6)}… création lue en ${seconds(creation.ms)}, ` +
         `émission bloquée : ${yes(analysis.mintAuthorityRevoked)}, gel impossible : ${yes(analysis.freezeAuthorityAbsent)}`,
       `   mint à ${checks.map((ms) => ms / 1000).join("/")} s : ${mint.join(" / ")}`,
-      `   trades : ${c.read} lus sur ${c.listed} listés, direct ${c.liveHeard} sur ${c.liveExpected}, ` +
-        (v.complete ? "suite complète" : `INCOMPLET : ${v.reason}`),
+      `   ${v.snapshot.trades} trades, ${v.complete ? "suite complète" : `INCOMPLET : ${v.reason}`}, ${v.paid} transaction(s) payée(s), ` +
+        (c ? `${c.liveHeard} entendues en direct sur ${c.liveExpected}` : "liste non relue"),
       `   ${v.snapshot.uniqueBuyers} acheteurs, dev ${number(v.snapshot.devPct, 1)} %, top 10 ${number(v.snapshot.top10Pct, 1)} %, ` +
         `vérifié en ${seconds(v.ms)}`,
     ].join("\n");
@@ -62,6 +63,11 @@ export async function runDiagnostic(desk: Desk, o: DiagnosticOptions = {}): Prom
     announced++;
     if (taken >= wanted) return;
     const announcedAt = Date.now();
+    const quick = desk.sort(signature)?.verdict;
+    if (quick?.kind === "excluded") {
+      skipped[quick.reason] = (skipped[quick.reason] ?? 0) + 1;
+      return;
+    }
     jobs.push(
       desk.feed.readCreation(signature).then(async (creation) => {
         const verdict = screenCreation(creation);
@@ -112,6 +118,7 @@ export function measureReport(desk: Desk, now = Date.now()): string {
     `BLIND : ${rate === null ? "aucun token à juger" : `${number(rate * 100, 1)} % de ${outcomes.needed} token(s) à lire`}. Motifs : ${list(state.blind)}`,
     `Exclus : ${list(state.excluded)}. Refusés dès la création : ${list(state.killedAtCreation)}. ` +
       `Refusés sur leurs trades : ${list(state.killedOnFlow)}. Retenus : ${state.passed}`,
+    `Suivis : ${outcomes.followed} token(s), dont ${state.quiet} sans activité. Laissés de côté au hasard : ${state.ignored}`,
     ...plumbing(desk),
   ];
   return redact(lines.join("\n"), secretsOf(...desk.urls));
@@ -119,7 +126,7 @@ export function measureReport(desk: Desk, now = Date.now()): string {
 
 function plumbing(desk: Desk): string[] {
   const { counts, throttled } = desk.rpc;
-  const { checks, callbackErrors, undecoded, sources, logs } = desk.feed;
+  const { checks, callbackErrors, undecoded, sources, logs, facts } = desk.feed;
   const failures = Object.entries(counts).filter(([kind, n]) => kind !== "ok" && kind !== "absent" && n > 0);
   const { refused } = desk.stream;
   return [
@@ -134,7 +141,13 @@ function plumbing(desk: Desk): string[] {
     ]),
     `Abonnements refusés : ${refused.length === 0 ? "aucun" : refused.slice(-3).join(" ; ")}`,
     `Appels : ${counts.ok} lus, ${counts.absent} absents, échecs : ${list(Object.fromEntries(failures))}. Réponses 429 : ${throttled}`,
-    `Transactions lues : ${sources.logs} dans les logs (gratuit), ${sources.rpc} en entier, ${sources.truncated} logs tronqués`,
+    `Transactions lues : ${sources.logs} dans les logs (gratuit), ${sources.rpc} en entier, ${sources.truncated} logs tronqués, ` +
+      `${sources.noise} sans trade`,
+    `Vérifications : ${facts.free} gratuites, ${facts.mended} avec réparation, ${facts.lost} perdues, ${facts.reads} transactions payées. ` +
+      `Abonnement à temps : ${facts.inTime}, trop tard : ${facts.late}`,
+    `Même bloc / blocs 1 à 2 / 3 à 10 / ensuite : trades ${facts.tradesAt.join(" / ")}, sans trade ${facts.noiseAt.join(" / ")}`,
+    `Programmes sans trade : ${topOf(facts.programs, 5)}`,
+    `Reçu : ${Object.entries(desk.stream.traffic).map(([use, t]) => `${use} ${number(t.bytes / 1e6, 1)} Mo (${t.messages})`).join(", ")}`,
     `Logs comparés à la transaction : identiques ${logs.same}, sans trade ${logs.none}, tronqués ${logs.cut}, différents ${logs.different}`,
     `Contrôles des trades : ${checks.ok} d'accord, ${checks.mismatch} écart(s) ${checks.examples.slice(0, 3).join(" ")}`.trim(),
     `Événements indéchiffrables : ${undecoded}. Erreurs de l'app : ${callbackErrors.count}${callbackErrors.last ? `, dernière : ${callbackErrors.last}` : ""}`,

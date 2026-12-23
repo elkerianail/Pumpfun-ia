@@ -28,16 +28,23 @@ interface Settings {
   trials: number;
   /** Dernière preuve sur de vrais trades : réussie, échouée, ou jamais lancée. */
   proof?: boolean;
+  /** Heures de mesure prévues par jour : le forfait Helius est réparti dessus. */
+  hours: number;
 }
+
+/** Forfait gratuit Helius : un million de crédits par mois, donc 33 000 par jour. On en garde un peu de côté. */
+const DAILY_CREDITS = 31_200;
+const creditsPerHour = (hours: number): number => Math.round(DAILY_CREDITS / hours);
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 /** Dans Claude, la page vit dans un cadre qui bloque toute connexion vers l'extérieur. */
 let caged = window.top !== window.self || /claude/i.test(location.hostname);
 const CAPITAL = 1;
+const FRESH: Settings = { mode: "demo", rules: RULES_B, awake: true, trials: 0, hours: 8 };
 
 class App {
   private readonly store = new Store();
-  private settings: Settings = { mode: "demo", rules: RULES_B, awake: true, trials: 0 };
+  private settings: Settings = { ...FRESH };
   private rpcUrl = "";
   private engine: Engine | null = null;
   private market: DemoMarket | null = null;
@@ -123,7 +130,7 @@ class App {
     this.settings.mode = "reel";
     this.engine = new Engine({
       rpcUrl: this.rpcUrl, rules: this.settings.rules, capital: CAPITAL, version: __VERSION__, ...(saved ? { saved } : {}),
-      onRecording: (r) => this.recorded(r), onSave: () => void this.save(),
+      creditsPerHour: creditsPerHour(this.settings.hours), onRecording: (r) => this.recorded(r), onSave: () => void this.save(),
     });
     this.engine.start();
     this.startedAt = Date.now();
@@ -229,6 +236,11 @@ class App {
         this.goReal();
         this.open({ kind: "reglages" });
       },
+      rythme: () => {
+        this.settings.hours = Number(id);
+        if (this.settings.mode === "reel") this.engine?.setCreditsPerHour(creditsPerHour(this.settings.hours));
+        void this.save();
+      },
       demarrer: () => this.startMeasure(),
       arreter: () => this.stopMeasure(),
       tester: () => this.testKey(),
@@ -253,7 +265,7 @@ class App {
         this.recordings = [];
         this.rpcUrl = "";
         void this.store.clear().then(() => {
-          this.settings = { mode: "demo", rules: RULES_B, awake: true, trials: 0 };
+          this.settings = { ...FRESH };
           this.startDemo();
           this.toast("Mémoire effacée");
         });
@@ -487,7 +499,7 @@ class App {
         : this.trouble(e, now);
     if (!e) return intro;
     const { state, rules } = e.trader;
-    const why = state.halted ? `Arrêt du jour : −${pct(rules.dailyStopPct)} atteint. Reprise demain.` : "";
+    const why = state.halted ? `Arrêt du jour : −${pct(rules.dailyStopPct)} atteint. Reprise demain. D'ici là, les tokens restent enregistrés pour le labo.` : "";
     const free = Math.max(0, rules.maxPositions - state.positions.length);
     const team = AGENTS.map(({ who, name, role, icon }) => {
       const n = e.notes.find((x) => x.who === who);
@@ -536,7 +548,7 @@ class App {
         `<button class="bouton fort" type="button" data-do="preuve"${this.tool.busy ? " disabled" : ""}>Lancer la preuve</button><button class="bouton leger" type="button" data-do="demarrer">Démarrer la mesure</button>`,
       );
     }
-    return card("Prêt à mesurer", "L'app achète et vend avec 1 SOL fictif sur les vrais tokens pump.fun. Garde cette page ouverte et l'appareil branché : si l'écran se verrouille, la mesure se met en pause.", `<button class="bouton fort" type="button" data-do="demarrer">Démarrer la mesure</button>`);
+    return card("Prêt à mesurer", "L'app achète et vend avec 1 SOL fictif sur les vrais tokens pump.fun. Garde cette page ouverte, l'appareil branché et en Wi-Fi : si l'écran se verrouille, la mesure se met en pause.", `<button class="bouton fort" type="button" data-do="demarrer">Démarrer la mesure</button>`);
   }
 
   private ticket(p: Position, now: number): string {
@@ -579,11 +591,12 @@ class App {
     const { trades, positions, misses } = e.trader.state;
     const bought = trades.length + positions.filter((p) => p.openedAt !== null).length;
     const rows = [
-      { name: "Vus", n: sum(o.excluded) + sum(o.killedAtCreation) + sum(o.killedOnFlow) + sum(o.blind) + o.passed, css: "tout" },
+      { name: "Vus", n: sum(o.excluded) + sum(o.killedAtCreation) + sum(o.killedOnFlow) + sum(o.blind) + o.passed + o.quiet + o.ignored, css: "tout" },
+      ...(o.ignored ? [{ name: "Non suivis", n: o.ignored, css: "" }] : []),
       { name: "Exclus", n: sum(o.excluded), css: "" },
       { name: "Refusés", n: sum(o.killedAtCreation) + sum(o.killedOnFlow), css: "" },
       { name: "Illisibles", n: sum(o.blind), css: "" },
-      { name: "Sans signal", n: Math.max(0, o.passed - bought - misses.length), css: "" },
+      { name: "Sans signal", n: Math.max(0, o.passed + o.quiet - bought - misses.length), css: "" },
       { name: "Achats ratés", n: misses.length, css: "" },
       { name: "Achetés", n: bought, css: "on" },
     ];
@@ -596,7 +609,7 @@ class App {
     });
     return `<section class="o1"><h2>${many(bought, "token acheté", "tokens achetés")} sur ${num(rows[0]!.n)} vus</h2>
         <ul class="entonnoir">${rows.map((r) => `<li class="${r.css}">${r.name}<span class="n"><i style="width:${((r.n / max) * 78).toFixed(1)}%"></i>${num(r.n)}</span></li>`).join("")}</ul>
-        <p class="note">Premières raisons de rejet : ${reasons.map(([k, n]) => `${esc(k)} (${num(n)})`).join(", ") || "aucune"}.</p></section>
+        <p class="note">Premières raisons de rejet : ${reasons.map(([k, n]) => `${esc(k)} (${num(n)})`).join(", ") || "aucune"}.${o.ignored ? " Non suivis : laissés de côté au hasard, pour économiser tes crédits Helius." : ""}</p></section>
       <section class="o2"><div class="filtres" role="group" aria-label="Filtrer">${filters.map(([id, name]) => `<button type="button" data-do="filtre" data-id="${id}" aria-pressed="${this.filter === id}">${name}</button>`).join("")}</div>
         <input class="champ" id="chercher" type="search" placeholder="Nom, symbole ou adresse" aria-label="Chercher un token" value="${esc(this.search)}" autocomplete="off">
         ${list.length ? `<ul class="liste">${list.slice(0, 60).map((c) => this.row(c, now)).join("")}</ul>` : `<p class="libre">Aucun token ne correspond. ${this.filter !== "tous" ? "Essaie le filtre « Tous »." : "Les nouveaux arrivent en quelques secondes."}</p>`}
@@ -693,15 +706,20 @@ class App {
     const s = statsOf(e.trader.state.trades, e.trader.state.start, e.trader.state.misses);
     const needed = desk.outcomes.needed;
     const blind = (desk.outcomes.blindRate ?? 1) * 100;
-    const up = desk.uptime.ratio(now) * 100;
+    const started = s.count + s.dropped;
+    const lost = started ? (s.dropped / started) * 100 : 0;
+    const { hours: planned } = this.settings;
+    const ceiling = Math.floor(1_000_000 / 30 / planned);
+    const { free, mended } = desk.feed.facts;
+    const born = desk.outcomes.followed + desk.outcomes.state.ignored;
     const perHour = desk.credits.perActiveHour(desk.uptime.state.activeMs);
     const { ok, mismatch } = desk.feed.checks;
     const first = [
-      crit("Tokens lus en entier", num(needed), "au moins 200", needed / 200, needed >= 200),
+      crit("Tokens actifs vérifiés", num(needed), "au moins 200", needed / 200, needed >= 200),
       crit("Tokens illisibles", needed ? pct(blind, 1) : "–", `moins de ${pct(10)}`, needed ? 1 - blind / 100 : 0, needed > 0 && blind < 10),
       crit("Trades recoupés sans écart", mismatch ? many(mismatch, "écart") : num(ok), "au moins 20", ok / 20, ok >= 20 && mismatch === 0),
-      crit("Temps de marche", pct(up), `plus de ${pct(90)}`, up / 100, up > 90),
-      crit("Crédits Helius par heure", num(perHour), "moins de 1\u00a0389", perHour ? Math.min(1, 1389 / perHour) : 0, perHour > 0 && perHour < 1389),
+      crit("Trades écartés, app en pause", started ? pct(lost) : "–", `moins de ${pct(10)}`, started ? 1 - lost / 100 : 0, started > 0 && lost < 10),
+      crit("Crédits Helius par heure", num(perHour), `moins de ${num(ceiling)}`, perHour ? Math.min(1, ceiling / perHour) : 0, perHour > 0 && perHour < ceiling),
     ];
     const solid = first.every((c) => c.ok);
     const hours = desk.uptime.state.activeMs / 3_600_000;
@@ -717,7 +735,8 @@ class App {
     return `<div class="col"><section class="o1"><h2>${solid ? "Les données sont fiables" : "Les données ne sont pas encore fiables"}</h2><p class="note">Cinq étapes avant de croire à un résultat. Une étape ne compte que si la précédente est validée.${this.settings.mode === "demo" ? " En démonstration, ces chiffres sont inventés." : ""}</p>
         <ol class="etapes">${steps.map((x, i) => `<li class="${i < here ? "fait" : i === here ? "ici" : ""}"><span class="rond">${i + 1}</span><h3>${x.name}</h3><ul class="criteres">${x.html}</ul></li>`).join("")}</ol></section></div>
       <div class="col"><section class="o2"><h2>Connexion</h2><div>${desk.sockets().map((k) => `<p class="lien"><b class="${k.open ? "ok" : ""}"><i></i>${k.name === "pumpportal" ? "PumpPortal" : k.name === "helius" ? "Helius" : "Solana"} ${k.open ? "connecté" : "coupé"}</b><span>${many(k.messages, "message")}, ${many(k.cuts.length, "coupure")}${k.cuts.length ? `. Dernière à ${clock(k.cuts[k.cuts.length - 1]!.at)} : code ${k.cuts[k.cuts.length - 1]!.code ?? "aucun"}, ${esc(k.cuts[k.cuts.length - 1]!.reason)}` : ""}</span></p>`).join("")}
-        <p class="lien"><b class="${desk.rpc.throttled ? "" : "ok"}"><i></i>${many(desk.rpc.counts.ok, "lecture réussie", "lectures réussies")}</b><span>${desk.rpc.throttled ? `${desk.rpc.throttled} refus pour excès de vitesse` : "Aucun refus pour excès de vitesse"}. ${many(desk.feed.sources.logs, "transaction lue", "transactions lues")} gratuitement, ${num(desk.feed.sources.rpc)} avec des crédits.</span></p></div></section>
+        <p class="lien"><b class="${desk.rpc.throttled ? "" : "ok"}"><i></i>${many(desk.rpc.counts.ok, "lecture réussie", "lectures réussies")}</b><span>${desk.rpc.throttled ? `${desk.rpc.throttled} refus pour excès de vitesse` : "Aucun refus pour excès de vitesse"}. ${many(desk.feed.sources.logs, "transaction lue", "transactions lues")} gratuitement, ${num(desk.feed.sources.rpc)} avec des crédits.</span></p>
+        <p class="lien"><b class="ok"><i></i>${born ? `${pct((desk.outcomes.followed / born) * 100)} des nouveaux tokens suivis` : "Suivi des nouveaux tokens"}</b><span>Tirés au hasard, pour tenir ${planned} h par jour avec les crédits gratuits d'Helius. ${many(free, "vérification gratuite", "vérifications gratuites")}, ${num(mended)} avec des crédits.</span></p></div></section>
       ${this.toolsHtml()}</div>`;
   }
 
@@ -807,6 +826,8 @@ class App {
         <input class="champ" id="cle" type="password" placeholder="Clé Helius" autocomplete="off" autocapitalize="off" spellcheck="false">
         <div class="rang"><button class="bouton petit" type="button" data-do="tester">${this.rpcUrl ? "Tester la connexion" : "Enregistrer et tester"}</button>${this.rpcUrl ? `<button class="bouton leger petit" type="button" data-do="oublier">Oublier la clé</button>` : ""}</div>
         <p class="note" role="status">${esc(this.keyNote) || (this.rpcUrl ? "Une clé est enregistrée sur cet appareil. Elle n'apparaît nulle part." : "Elle reste dans ce navigateur, sur cet appareil. Ne l'envoie à personne.")}</p></section>
+      <section><h3>Heures de mesure par jour</h3><div class="filtres" role="group" aria-label="Heures de mesure par jour">${[3, 8, 24].map((h) => `<button type="button" data-do="rythme" data-id="${h}" aria-pressed="${this.settings.hours === h}">${h} h</button>`).join("")}</div>
+        <p class="note">Helius offre un million de crédits par mois. L'app les répartit sur ces heures : moins il y en a, plus elle suit de tokens à la fois. Compte jusqu'à ${num(Math.round(creditsPerHour(this.settings.hours) / 200) * 10)} Mo par heure, donc reste en Wi-Fi.</p></section>
       <section><h3>Mesure</h3>${running ? `<p>En cours depuis ${lasting(Date.now() - this.engine!.startedAt)}.</p><div class="rang"><button class="bouton fort" type="button" data-do="arreter">Arrêter la mesure</button></div>` : `${this.settings.proof ? "" : `<p>Vérifie d'abord les données sur 10 vrais tokens. La mesure vient ensuite.</p>`}<div class="rang">${this.settings.proof ? "" : `<button class="bouton fort" type="button" data-do="preuve"${this.rpcUrl && !this.tool.busy ? "" : " disabled"}>Lancer la preuve</button>`}<button class="bouton ${this.settings.proof ? "fort" : "leger"}" type="button" data-do="demarrer"${this.rpcUrl ? "" : " disabled"}>Démarrer une nouvelle mesure</button></div><p class="note">Une mesure repart de 1 SOL fictif.${this.engine ? " La mesure précédente est remplacée : copie d'abord son rapport si tu veux le garder." : ""}</p>`}</section>` : ""}
       <section><h3>Règles utilisées : ${esc(rules.label)}</h3><dl class="regles">${[
           ["Score pour acheter", `${rules.entry.minScore} sur 100 au moins`],
@@ -847,6 +868,7 @@ class App {
       `Sorties : ${all.reasons.map((r) => `${r.reason} ${r.count} (${signed(r.pnl, 4)})`).join(", ") || "aucune"}`,
       `Jugement : ${judge(all).text}`,
       `Tokens enregistrés pour le labo : ${this.recordings.length}`,
+      `Rythme : ${this.settings.hours} h par jour, ${creditsPerHour(this.settings.hours)} crédits par heure visés, part suivie en ce moment ${pct(e.share * 100)}`,
       e.desk.report(),
     ].join("\n");
   }

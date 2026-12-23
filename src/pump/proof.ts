@@ -1,6 +1,6 @@
-// Preuve sur de VRAIS trades, lancée par scripts/prove.ts.
+// Preuve sur de VRAIS trades : chaque transaction de 10 tokens est lue en entier, sans raccourci.
 // Lecture seule : aucun portefeuille, aucune transaction envoyée.
-import { PUMP_MINT_AUTHORITY } from "./events";
+import { programsOf, PUMP_MINT_AUTHORITY } from "./events";
 import { TradeFeed } from "./feed";
 import { redact, secretsOf } from "./redact";
 import { describe, RpcQueue } from "./rpcQueue";
@@ -26,7 +26,17 @@ export async function prove(rpcUrl: string, o: ProofOptions & { fetchFn?: typeof
   let credits = 0;
   const rpc = o.rpc ?? new RpcQueue({ url: rpcUrl, onCredits: (n) => (credits += n), ...(o.rps ? { rps: o.rps } : {}), ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}) });
   const examples: FeedTrade[] = [];
-  const feed = new TradeFeed({ rpc, maxTransactions: 400, onTrade: (_mint, t) => void examples.push(t) });
+  /** Robots qui citent la courbe sans acheter ni vendre : ils expliquent presque tout le volume. */
+  const robots = { silent: 0, all: 0, programs: new Map<string, number>() };
+  const feed = new TradeFeed({
+    rpc, maxTransactions: 400, onTrade: (_mint, t) => void examples.push(t),
+    onRead: (tx, events) => {
+      robots.all++;
+      if (events.trades.length > 0) return;
+      robots.silent++;
+      for (const id of programsOf(tx.meta?.logMessages ?? [])) robots.programs.set(id, (robots.programs.get(id) ?? 0) + 1);
+    },
+  });
   const lines: string[] = [];
   const skipped: Record<string, number> = {};
   const skip = (why: string) => void (skipped[why] = (skipped[why] ?? 0) + 1);
@@ -59,7 +69,7 @@ export async function prove(rpcUrl: string, o: ProofOptions & { fetchFn?: typeof
     }
     const { create, analysis } = creation;
     feed.follow(creation, { priority: o.rpc ? 2 : 1 });
-    const v = await feed.verify(create.mint, { deadlineMs: 180_000 });
+    const v = await feed.verify(create.mint, { effort: "tout", deadlineMs: 180_000 });
     feed.unfollow(create.mint);
     if (/trop actif/.test(v.reason)) {
       skip("trop actif pour le quota");
@@ -97,6 +107,9 @@ export async function prove(rpcUrl: string, o: ProofOptions & { fetchFn?: typeof
     `Logs : ${same} transactions sur ${compared} y portent tous leurs trades` +
       `${compared > 0 ? ` (${((same / compared) * 100).toFixed(1)} %)` : ""}, ${cut} tronquées, ${none} sans trade, ${different} différentes`,
   );
+  if (robots.silent > 0) {
+    lines.push(`Transactions sans aucun trade : ${robots.silent} sur ${robots.all}. Programmes appelés : ${topOf(robots.programs, 5)}`);
+  }
   if (mismatch > 0) lines.push(`Écarts à examiner : ${feed.checks.examples.join(" ")}`);
   lines.push(`Écartés : ${Object.entries(skipped).map(([k, n]) => `${k} ${n}`).join(", ") || "aucun"}`);
   lines.push(o.rpc ? "Appels comptés avec ceux de la mesure en cours" : `Appels : ${rpc.counts.ok} lus, ${rpc.counts.absent} absents, réponses 429 : ${rpc.throttled}, crédits : ${credits}`);
@@ -112,6 +125,11 @@ export async function prove(rpcUrl: string, o: ProofOptions & { fetchFn?: typeof
     }
   }
   return finish(ok);
+}
+
+/** Les plus fréquents d'abord. */
+export function topOf(counts: ReadonlyMap<string, number>, n: number): string {
+  return [...counts].sort((a, b) => b[1] - a[1]).slice(0, n).map(([name, count]) => `${name} ${count}`).join(", ") || "aucun";
 }
 
 /** Un exemple d'achat et un de vente par type d'instruction rencontré, six au plus. */

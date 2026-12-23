@@ -103,6 +103,14 @@ export interface DemoOptions {
   now?: () => number;
   /** Tokens standards par minute, et part de Mayhem en plus. */
   perMinute?: number;
+  /** Transactions de robots par token, qui citent la courbe sans rien acheter. En vrai : une centaine. */
+  noise?: number;
+  /** Temps entre le traitement d'un bloc et sa confirmation. */
+  confirmMs?: number;
+  /** Temps avant qu'un abonnement prenne effet. */
+  subscribeMs?: number;
+  /** Part des créations dont le premier bloc est abandonné : elles sont confirmées deux blocs plus tard. */
+  forks?: number;
   /** Secondes déjà écoulées à l'ouverture : des tokens sont alors en route dès le premier écran. */
   headStartS?: number;
 }
@@ -129,7 +137,7 @@ export class DemoMarket {
   offline = false;
   readonly replayed = new Set<string>();
 
-  constructor(private readonly o: DemoOptions = {}) {
+  constructor(readonly o: DemoOptions = {}) {
     this.rnd = o.random ?? Math.random;
     const real = o.now ?? Date.now;
     this.clock = () => this.past ?? real();
@@ -203,10 +211,12 @@ export class DemoMarket {
 
   private create(mayhem: boolean): void {
     const { name, symbol } = demoName(this.count++);
-    const slot = this.slot;
+    const seen = this.slot;
+    const moved = this.o.forks !== undefined && this.rnd() < this.o.forks;
+    const slot = moved ? seen + 2 : seen;
     const t: DemoToken = {
       mint: this.key(), curve: this.key(), vault: this.key(), dev: this.key(), name, symbol, mayhem, mood: drawMood(this.rnd),
-      bornAt: this.clock(), slot, signature: this.key(64), vTokens: BigInt(START.vTokens * 1e6), vSol: BigInt(START.vSol * 1e9),
+      bornAt: this.clock() + (moved ? 1200 : 0), slot, signature: this.key(64), vTokens: BigInt(START.vTokens * 1e6), vSol: BigInt(START.vSol * 1e9),
       holders: new Map(), wallets: [], states: [], done: false,
     };
     this.tokens.set(t.mint, t);
@@ -219,11 +229,12 @@ export class DemoMarket {
       const e = this.trade(t, o, slot);
       if (e) events.push(e);
     }
-    this.commit(t, t.signature, slot, events, true, t.vTokens);
+    this.commit(t, t.signature, slot, events, true, { vTokens: t.vTokens, vSol: BigInt(START.vSol * 1e9) }, seen);
   }
 
   private live(t: DemoToken, now: number): void {
     const age = (now - t.bornAt) / 1000;
+    if (age < 0) return;
     if (age > 420 || (t.mayhem && age > 40)) {
       t.done = true;
       return;
@@ -232,6 +243,9 @@ export class DemoMarket {
       if (this.rnd() < 0.05) this.send(t, [{ who: this.key(), buy: true, amount: BigInt(3e8) }]);
       return;
     }
+    // Les robots se jettent sur chaque création : surtout dans la première seconde.
+    const crowd = age < 4 ? ((this.o.noise ?? 12) * 0.1 * Math.exp(-age)) / 0.98 : 0;
+    for (let n = crowd; n > 0; n--) if (this.rnd() < n) this.idle(t);
     const held = (w: string) => t.holders.get(w) ?? BigInt(0);
     const holders = () => t.wallets.filter((w) => held(w) > BigInt(0)).sort((x, y) => (held(x) < held(y) ? 1 : -1));
     const anyone = () => (this.rnd() < 0.8 ? this.crowd[Math.floor(this.rnd() * this.crowd.length)]! : this.key());
@@ -245,9 +259,29 @@ export class DemoMarket {
 
   private send(t: DemoToken, orders: Order[]): void {
     const slot = this.slot;
-    const before = t.vTokens;
+    const before = { vTokens: t.vTokens, vSol: t.vSol };
     const events = orders.map((o) => this.trade(t, o, slot)).filter((e) => e !== null);
     if (events.length > 0) this.commit(t, this.key(64), slot, events, false, before);
+  }
+
+  /** Transaction réussie d'un robot qui n'a finalement rien acheté. */
+  private idle(t: DemoToken): void {
+    const signature = this.key(64);
+    const slot = this.slot;
+    const payer = this.key();
+    const sol = lamports(t.vSol);
+    const logs = [
+      "Program ComputeBudget111111111111111111111111111111 invoke [1]", "Program ComputeBudget111111111111111111111111111111 success",
+      `Program ${ROBOT} invoke [1]`, "Program log: conditions non réunies", `Program ${ROBOT} consumed 5120 of 90000 compute units`, `Program ${ROBOT} success`,
+    ];
+    this.publish(t, {
+      signature, slot, early: this.past !== null, logs, addresses: [t.curve],
+      json: () => ({
+        slot, blockTime: this.time(slot), version: 0,
+        transaction: { signatures: [signature], message: { accountKeys: [payer, t.curve, ROBOT], instructions: [{ programIdIndex: 2, accounts: [0, 1], data: "2" }] } },
+        meta: { err: null, innerInstructions: [], loadedAddresses: { writable: [], readonly: [] }, logMessages: logs, preBalances: [5e7, sol, 1], postBalances: [4e7, sol, 1], preTokenBalances: [], postTokenBalances: [] },
+      }),
+    }, false);
   }
 
   private trade(t: DemoToken, o: Order, slot: number): Uint8Array | null {
@@ -276,11 +310,11 @@ export class DemoMarket {
     return tradeEvent(t, o, sol, tokens, this.time(slot));
   }
 
-  private commit(t: DemoToken, signature: string, slot: number, events: Uint8Array[], creation: boolean, before: bigint): void {
+  private commit(t: DemoToken, signature: string, slot: number, events: Uint8Array[], creation: boolean, before: { vTokens: bigint; vSol: bigint }, seen = slot): void {
     const hidden = BigInt(START.vTokens * 1e6) - SUPPLY; // réserve virtuelle : elle n'existe pas sur le compte
     const vault = (vTokens: bigint) => ({ accountIndex: 3, mint: t.mint, owner: t.curve, uiTokenAmount: { amount: String(vTokens - hidden) } });
     const payer = this.key();
-    const after = t.vTokens;
+    const after = { vTokens: t.vTokens, vSol: t.vSol };
     const logs = [`Program ${PUMP_PROGRAM_ID} invoke [1]`, `Program log: Instruction: ${creation ? "CreateV2" : "BuyV3"}`];
     for (const e of events) {
       logs.push(`Program data: ${base64(e)}`, `Program ${PUMP_PROGRAM_ID} invoke [2]`, `Program ${PUMP_PROGRAM_ID} success`);
@@ -301,11 +335,16 @@ export class DemoMarket {
           slot, blockTime: this.time(slot), version: 0,
           transaction: { signatures: [signature], message: { accountKeys: keys, instructions: [{ programIdIndex: 6, accounts: [1, 2], data: base58Encode(Uint8Array.of(1, 2, 3)) }] } },
           meta: { err: null, innerInstructions: [{ index: 0, instructions: creation ? [...setup, ...inner] : inner }], loadedAddresses: { writable: [], readonly: [] }, logMessages: logs,
-            preTokenBalances: creation ? [] : [vault(before)], postTokenBalances: [vault(after)] },
+            preBalances: [9e9, 1, creation ? 0 : lamports(before.vSol), 2e6, 1, 1, 1, 1], postBalances: [8e9, 1, lamports(after.vSol), 2e6, 1, 1, 1, 1],
+            preTokenBalances: creation ? [] : [vault(before.vTokens)], postTokenBalances: [vault(after.vTokens)] },
         };
       },
     };
-    this.txs.set(signature, tx);
+    this.publish(t, tx, true, seen);
+  }
+
+  private publish(t: DemoToken, tx: DemoTx, moves: boolean, seen = tx.slot): void {
+    this.txs.set(tx.signature, tx);
     for (const a of tx.addresses) {
       const list = this.byAddress.get(a) ?? [];
       list.push(tx);
@@ -313,11 +352,15 @@ export class DemoMarket {
       this.byAddress.set(a, list);
     }
     if (tx.early) return;
-    // Annoncé une fois le slot confirmé, avec un petit retard de réseau.
-    const wait = SLOT_MS * 2 + 60 + this.rnd() * 120;
+    // Annoncé une première fois dès le bloc traité, puis quand il est confirmé, avec un petit retard de réseau.
+    const wait = 60 + this.rnd() * 100;
+    const confirm = (this.o.confirmMs ?? SLOT_MS * 2) + (tx.slot - seen) * SLOT_MS;
     setTimeout(() => {
-      for (const s of this.sockets) s.announce(tx, t.curve, () => this.account(t, slot));
+      for (const s of this.sockets) s.announce({ ...tx, slot: seen }, true, null);
     }, wait);
+    setTimeout(() => {
+      for (const s of this.sockets) s.announce(tx, false, moves ? { curve: t.curve, data: () => this.account(t, tx.slot) } : null);
+    }, wait + confirm);
   }
 
   private prune(now: number): void {
@@ -391,7 +434,7 @@ class DemoSocket implements SocketLike {
   onmessage: ((event: never) => void) | null = null;
   onerror: ((event: never) => void) | null = null;
   onclose: ((event: never) => void) | null = null;
-  private readonly subs = new Map<number, { kind: string; address: string }>();
+  private readonly subs = new Map<number, { kind: string; address: string; early: boolean }>();
   private id = 0;
   private alive = true;
   private readonly beat: ReturnType<typeof setInterval>;
@@ -416,9 +459,12 @@ class DemoSocket implements SocketLike {
     const kind = m.method.replace("Subscribe", "");
     const p = m.params?.[0];
     const id = ++this.id;
-    this.subs.set(id, { kind, address: kind === "logs" ? (p as { mentions: string[] }).mentions[0]! : ((p as string | undefined) ?? "") });
-    setTimeout(() => this.emit({ id: m.id, result: id }), 30);
-    const address = this.subs.get(id)!.address;
+    const early = (m.params?.[1] as { commitment?: string } | undefined)?.commitment === "processed";
+    const address = kind === "logs" ? (p as { mentions: string[] }).mentions[0]! : ((p as string | undefined) ?? "");
+    setTimeout(() => {
+      this.subs.set(id, { kind, early, address });
+      this.emit({ id: m.id, result: id });
+    }, this.market.o.subscribeMs ?? 30);
     if (kind !== "logs" || this.market.replayed.has(address)) return;
     this.market.replayed.add(address);
     // Après le premier battement de slot, pour que l'âge des tokens soit juste.
@@ -427,13 +473,14 @@ class DemoSocket implements SocketLike {
     }, address === PUMP_MINT_AUTHORITY ? 650 : 40);
   }
 
-  announce(tx: DemoTx, curve: string, account: () => string): void {
+  announce(tx: DemoTx, early: boolean, account: { curve: string; data: () => string } | null): void {
     let data: string | null = null;
     for (const [id, s] of this.subs) {
+      if (s.early !== early) continue;
       if (s.kind === "logs" && tx.addresses.includes(s.address)) {
         this.push("logs", id, logsOf(tx));
-      } else if (s.kind === "account" && s.address === curve) {
-        data ??= account();
+      } else if (s.kind === "account" && s.address === account?.curve) {
+        data ??= account.data();
         this.push("account", id, { context: { slot: tx.slot }, value: { data: [data, "base64"] } });
       }
     }
@@ -459,6 +506,11 @@ class DemoSocket implements SocketLike {
     if (this.alive) this.onmessage?.({ data: JSON.stringify(message) } as never);
   }
 }
+
+/** Programme inventé, qui joue le rôle des robots. */
+const ROBOT = "Rob1nventedXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
+/** Solde du compte de la courbe : le loyer du compte, puis les SOL des acheteurs. */
+const lamports = (vSol: bigint): number => 2_310_000 + Number(vSol) - START.vSol * 1e9;
 
 const logsOf = (tx: DemoTx): object => ({ context: { slot: tx.slot }, value: { signature: tx.signature, err: null, logs: tx.logs } });
 

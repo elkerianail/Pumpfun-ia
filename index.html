@@ -449,6 +449,19 @@ function decodeCreateEvent(body) {
     throw error;
   }
 }
+function lamportsOf(tx, address) {
+  const i = accountKeys(tx).indexOf(address);
+  const [before, after] = [tx.meta?.preBalances?.[i], tx.meta?.postBalances?.[i]];
+  return before === void 0 || after === void 0 ? null : { before, after };
+}
+function programsOf(logs) {
+  const found = /* @__PURE__ */ new Set();
+  for (const line2 of logs) {
+    const id = /^Program (\w+) invoke \[1\]$/.exec(line2)?.[1];
+    if (id && id !== "ComputeBudget111111111111111111111111111111" && id !== ZERO_KEY) found.add(id);
+  }
+  return [...found];
+}
 function accountKeys(tx) {
   const own = tx.transaction.message.accountKeys.map((k) => typeof k === "string" ? k : k.pubkey);
   const loaded = tx.meta?.loadedAddresses;
@@ -717,7 +730,9 @@ var DemoMarket = class {
   }
   create(mayhem) {
     const { name, symbol } = demoName(this.count++);
-    const slot = this.slot;
+    const seen = this.slot;
+    const moved = this.o.forks !== void 0 && this.rnd() < this.o.forks;
+    const slot = moved ? seen + 2 : seen;
     const t = {
       mint: this.key(),
       curve: this.key(),
@@ -727,7 +742,7 @@ var DemoMarket = class {
       symbol,
       mayhem,
       mood: drawMood(this.rnd),
-      bornAt: this.clock(),
+      bornAt: this.clock() + (moved ? 1200 : 0),
       slot,
       signature: this.key(64),
       vTokens: BigInt(START.vTokens * 1e6),
@@ -747,10 +762,11 @@ var DemoMarket = class {
       const e = this.trade(t, o, slot);
       if (e) events.push(e);
     }
-    this.commit(t, t.signature, slot, events, true, t.vTokens);
+    this.commit(t, t.signature, slot, events, true, { vTokens: t.vTokens, vSol: BigInt(START.vSol * 1e9) }, seen);
   }
   live(t, now) {
     const age = (now - t.bornAt) / 1e3;
+    if (age < 0) return;
     if (age > 420 || t.mayhem && age > 40) {
       t.done = true;
       return;
@@ -759,6 +775,8 @@ var DemoMarket = class {
       if (this.rnd() < 0.05) this.send(t, [{ who: this.key(), buy: true, amount: BigInt(3e8) }]);
       return;
     }
+    const crowd = age < 4 ? (this.o.noise ?? 12) * 0.1 * Math.exp(-age) / 0.98 : 0;
+    for (let n = crowd; n > 0; n--) if (this.rnd() < n) this.idle(t);
     const held = (w) => t.holders.get(w) ?? BigInt(0);
     const holders = () => t.wallets.filter((w) => held(w) > BigInt(0)).sort((x, y) => held(x) < held(y) ? 1 : -1);
     const anyone = () => this.rnd() < 0.8 ? this.crowd[Math.floor(this.rnd() * this.crowd.length)] : this.key();
@@ -769,9 +787,38 @@ var DemoMarket = class {
   }
   send(t, orders) {
     const slot = this.slot;
-    const before = t.vTokens;
+    const before = { vTokens: t.vTokens, vSol: t.vSol };
     const events = orders.map((o) => this.trade(t, o, slot)).filter((e) => e !== null);
     if (events.length > 0) this.commit(t, this.key(64), slot, events, false, before);
+  }
+  /** Transaction réussie d'un robot qui n'a finalement rien acheté. */
+  idle(t) {
+    const signature = this.key(64);
+    const slot = this.slot;
+    const payer = this.key();
+    const sol3 = lamports(t.vSol);
+    const logs = [
+      "Program ComputeBudget111111111111111111111111111111 invoke [1]",
+      "Program ComputeBudget111111111111111111111111111111 success",
+      `Program ${ROBOT} invoke [1]`,
+      "Program log: conditions non réunies",
+      `Program ${ROBOT} consumed 5120 of 90000 compute units`,
+      `Program ${ROBOT} success`
+    ];
+    this.publish(t, {
+      signature,
+      slot,
+      early: this.past !== null,
+      logs,
+      addresses: [t.curve],
+      json: () => ({
+        slot,
+        blockTime: this.time(slot),
+        version: 0,
+        transaction: { signatures: [signature], message: { accountKeys: [payer, t.curve, ROBOT], instructions: [{ programIdIndex: 2, accounts: [0, 1], data: "2" }] } },
+        meta: { err: null, innerInstructions: [], loadedAddresses: { writable: [], readonly: [] }, logMessages: logs, preBalances: [5e7, sol3, 1], postBalances: [4e7, sol3, 1], preTokenBalances: [], postTokenBalances: [] }
+      })
+    }, false);
   }
   trade(t, o, slot) {
     if (o.amount <= BigInt(0)) return null;
@@ -798,11 +845,11 @@ var DemoMarket = class {
     t.states.push({ slot, vTokens: t.vTokens, vSol: t.vSol });
     return tradeEvent(t, o, sol3, tokens, this.time(slot));
   }
-  commit(t, signature, slot, events, creation, before) {
+  commit(t, signature, slot, events, creation, before, seen = slot) {
     const hidden = BigInt(START.vTokens * 1e6) - SUPPLY;
     const vault = (vTokens) => ({ accountIndex: 3, mint: t.mint, owner: t.curve, uiTokenAmount: { amount: String(vTokens - hidden) } });
     const payer = this.key();
-    const after = t.vTokens;
+    const after = { vTokens: t.vTokens, vSol: t.vSol };
     const logs = [`Program ${PUMP_PROGRAM_ID} invoke [1]`, `Program log: Instruction: ${creation ? "CreateV2" : "BuyV3"}`];
     for (const e of events) {
       logs.push(`Program data: ${base64(e)}`, `Program ${PUMP_PROGRAM_ID} invoke [2]`, `Program ${PUMP_PROGRAM_ID} success`);
@@ -832,13 +879,18 @@ var DemoMarket = class {
             innerInstructions: [{ index: 0, instructions: creation ? [...setup, ...inner] : inner }],
             loadedAddresses: { writable: [], readonly: [] },
             logMessages: logs,
-            preTokenBalances: creation ? [] : [vault(before)],
-            postTokenBalances: [vault(after)]
+            preBalances: [9e9, 1, creation ? 0 : lamports(before.vSol), 2e6, 1, 1, 1, 1],
+            postBalances: [8e9, 1, lamports(after.vSol), 2e6, 1, 1, 1, 1],
+            preTokenBalances: creation ? [] : [vault(before.vTokens)],
+            postTokenBalances: [vault(after.vTokens)]
           }
         };
       }
     };
-    this.txs.set(signature, tx);
+    this.publish(t, tx, true, seen);
+  }
+  publish(t, tx, moves, seen = tx.slot) {
+    this.txs.set(tx.signature, tx);
     for (const a of tx.addresses) {
       const list2 = this.byAddress.get(a) ?? [];
       list2.push(tx);
@@ -846,10 +898,14 @@ var DemoMarket = class {
       this.byAddress.set(a, list2);
     }
     if (tx.early) return;
-    const wait2 = SLOT_MS * 2 + 60 + this.rnd() * 120;
+    const wait2 = 60 + this.rnd() * 100;
+    const confirm = (this.o.confirmMs ?? SLOT_MS * 2) + (tx.slot - seen) * SLOT_MS;
     setTimeout(() => {
-      for (const s of this.sockets) s.announce(tx, t.curve, () => this.account(t, slot));
+      for (const s of this.sockets) s.announce({ ...tx, slot: seen }, true, null);
     }, wait2);
+    setTimeout(() => {
+      for (const s of this.sockets) s.announce(tx, false, moves ? { curve: t.curve, data: () => this.account(t, tx.slot) } : null);
+    }, wait2 + confirm);
   }
   prune(now) {
     for (const t of this.tokens.values()) {
@@ -935,22 +991,26 @@ var DemoSocket = class {
     const kind = m.method.replace("Subscribe", "");
     const p = m.params?.[0];
     const id = ++this.id;
-    this.subs.set(id, { kind, address: kind === "logs" ? p.mentions[0] : p ?? "" });
-    setTimeout(() => this.emit({ id: m.id, result: id }), 30);
-    const address = this.subs.get(id).address;
+    const early = m.params?.[1]?.commitment === "processed";
+    const address = kind === "logs" ? p.mentions[0] : p ?? "";
+    setTimeout(() => {
+      this.subs.set(id, { kind, early, address });
+      this.emit({ id: m.id, result: id });
+    }, this.market.o.subscribeMs ?? 30);
     if (kind !== "logs" || this.market.replayed.has(address)) return;
     this.market.replayed.add(address);
     setTimeout(() => {
       for (const tx of this.market.early(address)) this.push("logs", id, logsOf(tx));
     }, address === PUMP_MINT_AUTHORITY ? 650 : 40);
   }
-  announce(tx, curve, account) {
+  announce(tx, early, account) {
     let data = null;
     for (const [id, s] of this.subs) {
+      if (s.early !== early) continue;
       if (s.kind === "logs" && tx.addresses.includes(s.address)) {
         this.push("logs", id, logsOf(tx));
-      } else if (s.kind === "account" && s.address === curve) {
-        data ??= account();
+      } else if (s.kind === "account" && s.address === account?.curve) {
+        data ??= account.data();
         this.push("account", id, { context: { slot: tx.slot }, value: { data: [data, "base64"] } });
       }
     }
@@ -972,6 +1032,8 @@ var DemoSocket = class {
     if (this.alive) this.onmessage?.({ data: JSON.stringify(message2) });
   }
 };
+var ROBOT = "Rob1nventedXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
+var lamports = (vSol) => 231e4 + Number(vSol) - START.vSol * 1e9;
 var logsOf = (tx) => ({ context: { slot: tx.slot }, value: { signature: tx.signature, err: null, logs: tx.logs } });
 var EVENT_TAG2 = Uint8Array.from([228, 69, 165, 46, 81, 203, 154, 29]);
 function createEvent(t, time) {
@@ -1116,7 +1178,10 @@ var CreationFeed = class {
       onActive: () => void this.check(),
       onSignature: (signature, slot, failed, logs) => {
         if (!failed) this.accept(signature, "solana", { slot, logs });
-      }
+      },
+      // Le temps gagné permet de s'abonner au token avant la confirmation de son premier bloc :
+      // les achats groupés du lancement arrivent alors par l'abonnement, gratuitement.
+      early: true
     });
     this.timer = setInterval(() => void this.check(), this.o.checkEveryMs ?? 6e4);
   }
@@ -1196,6 +1261,7 @@ var RpcQueue = class {
     this.o = o;
     this.secrets = secretsOf(o.url);
     this.intervalMs = 1e3 / (o.rps ?? 8);
+    this.gapMs = this.intervalMs;
     this.maxConcurrent = o.maxConcurrent ?? 10;
     this.timeoutMs = o.timeoutMs ?? 8e3;
     this.maxAttempts = o.maxAttempts ?? 4;
@@ -1218,6 +1284,8 @@ var RpcQueue = class {
   throttled = 0;
   secrets;
   intervalMs;
+  /** Écart actuel entre deux appels : s'allonge à chaque refus, revient doucement à la normale. */
+  gapMs;
   maxConcurrent;
   timeoutMs;
   maxAttempts;
@@ -1285,7 +1353,7 @@ var RpcQueue = class {
         this.fail(job, "not_sent", blocked);
         continue;
       }
-      this.nextAt = Math.max(now, this.nextAt) + this.intervalMs;
+      this.nextAt = Math.max(now, this.nextAt) + this.gapMs;
       this.inFlight++;
       void this.send(job).finally(() => {
         this.inFlight--;
@@ -1310,6 +1378,7 @@ var RpcQueue = class {
       }
       if (response.status >= 500) return this.retry(job, "http", `HTTP ${response.status}`);
       if (!response.ok) return this.fail(job, "http", `HTTP ${response.status}`);
+      this.gapMs = Math.max(this.intervalMs, this.gapMs * 0.985);
       this.o.onCredits?.(CREDITS[job.method] ?? 1);
       let body;
       try {
@@ -1343,6 +1412,7 @@ var RpcQueue = class {
   /** Un 429 concerne toute la file : on la met en pause, pas seulement cet appel. */
   throttle(job, detail, retryAfterMs = 0) {
     this.throttled++;
+    this.gapMs = Math.min(this.intervalMs * 4, this.gapMs * 1.3);
     const wait2 = Math.min(15e3, Math.max(retryAfterMs || 0, 500 * 2 ** (job.attempts - 1)));
     this.pausedUntil = Math.max(this.pausedUntil, Date.now() + wait2);
     this.retry(job, "rate_limited", detail);
@@ -1516,19 +1586,32 @@ function percent(part, total2) {
 // src/pump/feed.ts
 var TOO_BUSY = "token trop actif pour le quota";
 var PAGE = 1e3;
-var CACHE = 3e3;
+var CACHE = 800;
 var TradeFeed = class {
   constructor(o) {
     this.o = o;
     this.absentWaits = o.absentWaitsMs ?? [400, 700, 1200, 2e3, 3500, 6e3];
     this.maxTransactions = o.maxTransactions ?? 5e3;
-    this.maxPaidReads = o.maxPaidReads ?? 600;
+    this.maxPaidReads = o.maxPaidReads ?? 120;
   }
   o;
   /** Contrôle permanent : trades décodés contre soldes de tokens de la même transaction. */
   checks = { ok: 0, mismatch: 0, examples: [] };
-  /** D'où viennent les transactions lues. `truncated` : logs coupés par le fournisseur. */
-  sources = { logs: 0, rpc: 0, truncated: 0 };
+  /** D'où viennent les transactions lues. `noise` : sans trade. `truncated` : logs coupés par le fournisseur. */
+  sources = { logs: 0, noise: 0, failed: 0, rpc: 0, truncated: 0 };
+  /** Comment les tokens sont vérifiés, et ce qui arrive juste après une création. */
+  facts = {
+    free: 0,
+    mended: 0,
+    lost: 0,
+    reads: 0,
+    inTime: 0,
+    late: 0,
+    /** Transactions entendues par bloc après la création : même bloc, 1 à 2, 3 à 10, ensuite. */
+    noiseAt: [0, 0, 0, 0],
+    tradesAt: [0, 0, 0, 0],
+    programs: /* @__PURE__ */ new Map()
+  };
   /** Fiabilité des logs, comparés aux transactions lues en entier. Un écart est corrigé aussitôt. */
   logs = { same: 0, none: 0, cut: 0, different: 0 };
   /** Événements pump.fun reconnus mais indéchiffrables : doit rester à 0. */
@@ -1606,18 +1689,13 @@ var TradeFeed = class {
     const authorities = decodeMintAuthorities(base64Decode(r.value.data[0]));
     return authorities ? { ok: true, authorities } : { ok: false, reason: "compte illisible" };
   }
-  /**
-   * Suit un token. Avec `eager`, chaque trade est lu dès son annonce : décision rapide.
-   * Sinon les annonces sont notées sans rien coûter, et lues seulement par `verify`.
-   */
+  /** Suit un token. Rien n'est payé tant que `verify` n'est pas appelé. */
   follow(creation, o = {}) {
     const { create, analysis, signature } = creation;
     const known = this.tokens.get(create.mint);
     if (known) {
       known.by.add(o.by ?? "app");
       known.priority = o.priority ?? known.priority;
-      known.eager = o.eager ?? known.eager;
-      if (known.eager) for (const s of known.entries.keys()) void this.read(known, s);
       return;
     }
     const token = {
@@ -1630,32 +1708,65 @@ var TradeFeed = class {
       checkpoint: signature,
       newest: signature,
       priority: o.priority ?? 1,
-      eager: o.eager ?? false,
+      priceOnly: false,
+      priceSoon: false,
       paidReads: 0,
       entries: /* @__PURE__ */ new Map(),
       listed: /* @__PURE__ */ new Set(),
       trades: /* @__PURE__ */ new Map(),
       state: null,
-      liveFrom: null
+      liveFrom: null,
+      inTime: false,
+      judged: false,
+      priceLinks: 0
     };
     this.tokens.set(create.mint, token);
     this.keep(token, analysis);
     this.o.stream?.watch(token.curve, {
-      onActive: (slot) => {
-        token.liveFrom ??= slot;
-        if (token.eager) void this.list(token);
-      },
-      onSignature: (sig, slot, failed, logs) => {
-        if (!failed) this.learn(token, sig, slot, true, logs);
-      },
-      onAccount: (data, slot) => this.setCurve(token, data, slot)
+      onActive: (slot) => void (token.liveFrom ??= slot),
+      onSignature: (sig, slot, failed, logs) => this.hear(token, sig, slot, failed, logs),
+      onAccount: (data, slot) => this.setCurve(token, data, slot),
+      // Après une coupure, le compte n'est renvoyé qu'au prochain trade : on demande le prix actuel.
+      onAccountActive: () => {
+        if (token.priceLinks++ > 0 && token.priority < 2) void this.refreshCurve(token.mint);
+      }
     });
+  }
+  /** Relit la création en entier : autorités du token, et contrôle de ce que disaient ses logs. */
+  async confirmCreation(mint) {
+    const token = this.tokens.get(mint);
+    if (!token) throw new Error("token non suivi : appeler follow() d'abord");
+    const creation = await this.readCreation(token.creationSignature);
+    if (creation.ok && !token.priceOnly) {
+      this.settle(token, creation.analysis.slot);
+      this.keep(token, creation.analysis);
+    }
+    return creation;
+  }
+  setPriority(mint, priority) {
+    const token = this.tokens.get(mint);
+    if (token) token.priority = priority;
+  }
+  /** On garde le prix, on arrête de recevoir chaque transaction. */
+  priceOnly(mint) {
+    const token = this.tokens.get(mint);
+    if (!token) return;
+    token.priceSoon = true;
+    this.lighten(token);
+  }
+  lighten(token) {
+    if (token.priceOnly || !token.priceSoon || token.by.size > 1) return;
+    token.priceOnly = true;
+    token.entries.clear();
+    token.listed.clear();
+    token.trades.clear();
+    this.o.stream?.hush(token.curve);
   }
   unfollow(mint, by = "app") {
     const token = this.tokens.get(mint);
     if (!token) return;
     token.by.delete(by);
-    if (token.by.size > 0) return;
+    if (token.by.size > 0) return this.lighten(token);
     this.tokens.delete(mint);
     this.o.stream?.unwatch(token.curve);
   }
@@ -1665,57 +1776,124 @@ var TradeFeed = class {
     if (!token) throw new Error("token non suivi : appeler follow() d'abord");
     const startedAt = Date.now();
     const deadline = startedAt + (o.deadlineMs ?? 3e4);
+    const before = token.paidReads;
+    const effort = o.effort ?? "trous";
+    if (!token.judged && !token.inTime) this.facts.late++;
+    token.judged = true;
     let reason = "";
-    let state;
-    for (let looks = 1; ; ) {
-      const curve = await within(this.locate(token), deadline, "courbe lue trop lentement");
-      const target = token.state;
-      reason = curve || await within(this.list(token), deadline, "liste des trades trop lente");
-      if (!reason) {
-        const jobs = [...token.listed].map((s) => this.read(token, s));
-        await within(Promise.all(jobs).then(() => ""), deadline, "");
-        const missing = [...token.listed].filter((s) => !token.entries.get(s).read);
-        if (missing.length > 0) {
-          const why = token.entries.get(missing[0]).reason || "lecture trop lente";
-          reason = `${missing.length} transaction(s) non lue(s) sur ${token.listed.size} : ${why}`;
-        }
+    if (effort === "tout") reason = await this.readAll(token, deadline);
+    else {
+      let hole = this.hole(token);
+      for (let i = 0; hole && i < 3 && this.o.stream?.healthy && token.liveFrom !== null; i++) {
+        await sleep(this.o.secondLookMs ?? 250);
+        hole = this.hole(token);
       }
-      const listed = [...token.trades.values()].filter(
-        (t) => t.signature === token.creationSignature || token.listed.has(t.signature)
-      );
-      state = snapshot(token.create, token.creationSlot, listed, { fromTimestamp: o.volumeFrom ?? 0 });
-      let reread = false;
-      if (!reason && !state.complete) {
-        reason = `au moins ${state.gaps} trade(s) manquant(s) dans la suite des réserves`;
-        reread = this.distrustLogs(token, state.breaks);
-      }
-      if (!reason && target) {
-        const end = endAt(token, listed, target.slot);
-        if (end.reserve !== target.value.virtualTokenReserves) {
-          reason = target.value.complete ? "courbe terminée" : "la courbe a bougé sans que le trade soit listé";
-          reread = this.distrustLogs(token, [{ from: end.slot, to: target.slot }]);
-        }
-      }
-      if (!reason || Date.now() >= deadline || reason.includes(TOO_BUSY)) break;
-      if (reread) continue;
-      if (looks++ === 2) break;
-      await sleep(this.o.secondLookMs ?? 800);
+      if (hole) reason = effort === "gratuit" ? hole.reason : await this.mend(token, deadline, o.maxReads ?? this.maxPaidReads);
     }
+    const paid = token.paidReads - before;
+    this.facts.reads += paid;
+    if (effort !== "tout") this.facts[reason ? "lost" : paid > 0 ? "mended" : "free"]++;
     if (!reason) token.checkpoint = token.newest;
+    const trades = [...token.trades.values()];
     return {
       complete: reason === "",
       reason,
-      asOfSlot: Math.max(token.creationSlot, ...[...token.listed].map((s) => token.entries.get(s).slot)),
-      snapshot: state,
+      asOfSlot: Math.max(token.creationSlot, token.state?.slot ?? 0, ...trades.map((t) => t.slot)),
+      snapshot: snapshot(token.create, token.creationSlot, trades, { fromTimestamp: o.volumeFrom ?? 0 }),
       coverage: this.coverage(token),
+      paid,
       ms: Date.now() - startedAt
     };
   }
+  /** Compare les transactions entendues en direct à la liste officielle, pour un crédit. null : liste non lue. */
+  async audit(mint) {
+    const token = this.tokens.get(mint);
+    return !token || token.priceOnly || await this.list(token) ? null : this.coverage(token);
+  }
   // -------------------------------------------------------------- interne
-  /** Donne un état certain de la courbe à un slot connu. Gratuit si le direct en a fourni un. */
-  async locate(token) {
-    if (token.state && this.o.stream?.healthy) return "";
-    return this.refreshCurve(token.mint);
+  /** null : les trades connus s'enchaînent de la création jusqu'à l'état réel de la courbe. */
+  hole(token) {
+    const trades = [...token.trades.values()];
+    const chain = chainTrades(trades, token.create.virtualTokenReserves);
+    if (!chain.complete) return { reason: `au moins ${chain.gaps} trade(s) manquant(s) dans la suite des réserves`, breaks: chain.breaks };
+    const target = token.state;
+    if (!target) return { reason: "état de la courbe inconnu", breaks: [] };
+    const end = endAt(token, trades, target.slot);
+    if (end.reserve === target.value.virtualTokenReserves) return null;
+    return {
+      reason: target.value.complete ? "courbe terminée" : "la courbe a bougé sans que le trade soit vu",
+      breaks: [{ from: end.slot, to: target.slot }]
+    };
+  }
+  /** Cherche les trades manquants en lisant le moins de transactions possible. Rend un motif s'il reste un trou. */
+  async mend(token, deadline, maxReads) {
+    if (!token.state || !this.o.stream?.healthy) {
+      const why = await within(this.refreshCurve(token.mint), deadline, "courbe lue trop lentement");
+      if (why) return why;
+      if (!this.hole(token)) return "";
+    }
+    const budget = { left: maxReads };
+    for (let lists = 0; ; lists++) {
+      const why = await within(this.list(token), deadline, "liste des trades trop lente");
+      if (why) return why;
+      const reason = await this.fill(token, deadline, maxReads, budget);
+      if (!reason || lists === 2 || budget.left <= 0 || Date.now() + 1500 > deadline) return reason;
+      await sleep(1e3);
+      if (!this.hole(token)) return "";
+    }
+  }
+  /** Lit ce qui manque dans la liste reçue. */
+  async fill(token, deadline, maxReads, budget) {
+    for (let pass = 0; ; pass++) {
+      const hole = this.hole(token);
+      if (!hole) return "";
+      const inside = [...token.entries.values()].filter((e) => hole.breaks.some((b) => e.slot >= b.from && e.slot <= b.to)).sort((a, b) => a.rank - b.rank);
+      let todo = inside.filter((e) => !e.read);
+      if (todo.length === 0) {
+        todo = inside.filter((e) => e.fromLogs);
+        for (const e of todo) e.read = e.fromLogs = false;
+      }
+      if (todo.length === 0) return hole.reason;
+      for (const e of todo) e.reason = "";
+      const had = budget.left;
+      await this.search(token, todo, budget, deadline, pass > 0);
+      if (!this.hole(token)) return "";
+      if (Date.now() >= deadline) return "lecture trop lente";
+      if (budget.left <= 0) return `${TOO_BUSY}, plus de ${maxReads} transactions à relire`;
+      if (budget.left === had) return todo.find((e) => !e.read)?.reason || hole.reason;
+    }
+  }
+  /**
+   * Lit d'abord les deux bouts et quelques points au milieu. Entre deux lectures où le solde en SOL de la
+   * courbe est le même, il n'y a pas de trade : inutile de payer. Avec `all`, lit tout.
+   */
+  async search(token, list2, budget, deadline, all) {
+    let spans = [list2];
+    while (spans.length > 0 && budget.left > 0 && Date.now() < deadline) {
+      const picks = new Set(spans.flatMap((span) => all ? span : spread(span, 8)));
+      const wanted = [...picks].filter((e) => !e.read && !e.reason).slice(0, budget.left);
+      if (wanted.length === 0) return;
+      budget.left -= wanted.length;
+      await within(Promise.all(wanted.map((e) => this.read(token, e))).then(() => ""), deadline, "");
+      if (all || !this.hole(token)) return;
+      spans = spans.flatMap(changed);
+    }
+  }
+  /** Preuve complète : chaque transaction listée est lue, puis la suite doit mener à l'état de la courbe. */
+  async readAll(token, deadline) {
+    for (let looks = 1; ; looks++) {
+      let reason = await within(this.refreshCurve(token.mint), deadline, "courbe lue trop lentement");
+      reason ||= await within(this.list(token), deadline, "liste des trades trop lente");
+      if (!reason) {
+        const all = [...token.listed].map((s) => token.entries.get(s));
+        await within(Promise.all(all.map((e) => this.read(token, e))).then(() => ""), deadline, "");
+        const missing = all.filter((e) => !e.read);
+        if (missing.length > 0) reason = `${missing.length} transaction(s) non lue(s) sur ${all.length} : ${missing[0].reason || "lecture trop lente"}`;
+      }
+      reason ||= this.hole(token)?.reason ?? "";
+      if (!reason || looks === 2 || Date.now() >= deadline || reason.includes(TOO_BUSY)) return reason;
+      await sleep(this.o.secondLookMs ?? 800);
+    }
   }
   /** Relit la liste officielle des transactions de la courbe. Rend un motif en cas d'échec. */
   async list(token) {
@@ -1729,34 +1907,59 @@ var TradeFeed = class {
       if (!r.ok) return `liste des trades non lue : ${describe(r)}`;
       const infos = r.value ?? [];
       if (page === 0 && infos[0]) token.newest = infos[0].signature;
-      for (const info of infos) {
-        if (info.err != null) continue;
+      infos.forEach((info, i) => {
+        if (info.err != null) return;
         token.listed.add(info.signature);
-        this.learn(token, info.signature, info.slot, false);
-      }
+        this.entry(token, info.signature, info.slot).rank = info.slot * 1e4 - page * PAGE - i;
+      });
       if (token.listed.size > this.maxTransactions) break;
       if (infos.length < PAGE) return "";
       before = infos[infos.length - 1].signature;
     }
     return `${TOO_BUSY}, plus de ${this.maxTransactions} transactions`;
   }
-  learn(token, signature, slot, live, logs) {
+  entry(token, signature, slot) {
     let entry = token.entries.get(signature);
     if (!entry) {
-      entry = { slot, live, read: false, fromLogs: false, reason: "", job: null };
+      entry = { signature, slot, rank: slot * 1e4, live: false, read: false, fromLogs: false, reason: "", sol: null, job: null };
       token.entries.set(signature, entry);
     }
-    entry.live ||= live;
-    if (logs && !entry.read) this.readLogs(token, entry, signature, logs);
-    if (token.eager) void this.read(token, signature);
+    return entry;
   }
-  /** Gratuit. En cas de doute on ne conclut rien : la transaction complète sera lue. */
-  readLogs(token, entry, signature, logs) {
-    const events = eventsFromLogs(signature, entry.slot, logs);
-    if (events.truncated) this.sources.truncated++;
-    if (events.truncated || events.undecoded > 0 || !events.trades.some((t) => t.mint === token.mint)) return;
+  /** Transaction annoncée en direct. */
+  hear(token, signature, slot, failed, logs) {
+    if (token.priceOnly) return;
+    if (failed) return void this.sources.failed++;
+    if (signature === token.creationSignature) {
+      token.inTime = true;
+      this.facts.inTime++;
+      return this.settle(token, slot);
+    }
+    const entry = this.entry(token, signature, slot);
+    entry.live = true;
+    if (!entry.read && logs.length > 0) this.readLogs(token, entry, logs);
+  }
+  /** La création a été confirmée, parfois dans un autre bloc que celui de la première annonce. */
+  settle(token, slot) {
+    if (slot === token.creationSlot) return;
+    for (const t of token.trades.values()) if (t.signature === token.creationSignature) t.slot = slot;
+    token.creationSlot = slot;
+  }
+  /** Gratuit. Des logs complets disent tout, même l'absence de trade : la suite des réserves le confirmera. */
+  readLogs(token, entry, logs) {
+    const events = eventsFromLogs(entry.signature, entry.slot, logs);
+    const mine = events.trades.some((t) => t.mint === token.mint);
+    const late = entry.slot - token.creationSlot;
+    this.facts[mine ? "tradesAt" : "noiseAt"][late <= 0 ? 0 : late <= 2 ? 1 : late <= 10 ? 2 : 3]++;
+    if (!mine) for (const id of programsOf(logs)) this.facts.programs.set(id, (this.facts.programs.get(id) ?? 0) + 1);
+    if (events.truncated || events.undecoded > 0) {
+      this.sources.truncated++;
+      if (mine) this.keep(token, events);
+      return;
+    }
     entry.read = true;
     entry.fromLogs = true;
+    if (!mine) return void this.sources.noise++;
     this.sources.logs++;
     this.keep(token, events);
     const every = this.o.checkEvery ?? 25;
@@ -1768,35 +1971,17 @@ var TradeFeed = class {
     if (!sameTrades(seen.trades, r.events.trades)) this.logs.different++;
     this.keep(token, r.events);
   }
-  /**
-   * Il manque un trade alors que tout semble lu : ce qui venait des logs à cet endroit sera relu en
-   * entier. Rend false s'il n'y a plus rien à relire.
-   */
-  distrustLogs(token, breaks) {
-    let found = false;
-    for (const entry of token.entries.values()) {
-      if (!entry.fromLogs || !breaks.some((b) => entry.slot >= b.from && entry.slot <= b.to)) continue;
-      entry.read = false;
-      entry.fromLogs = false;
-      found = true;
-    }
-    return found;
-  }
-  read(token, signature) {
-    const entry = token.entries.get(signature);
+  read(token, entry) {
     if (entry.read) return Promise.resolve();
     if (entry.job) return entry.job;
-    if (token.paidReads >= this.maxPaidReads) {
-      entry.reason = `${TOO_BUSY}, plus de ${this.maxPaidReads} lectures payantes`;
-      return Promise.resolve();
-    }
     token.paidReads++;
-    entry.job = this.fetch(token, signature).then((r) => {
+    entry.job = this.fetch(token, entry.signature).then((r) => {
       entry.job = null;
       if (!r.ok) entry.reason = r.reason;
       else if (!r.events.readable) entry.reason = "instructions internes absentes";
       else {
         entry.read = true;
+        entry.sol = r.curve === token.curve ? r.sol : null;
         this.keep(token, r.events);
       }
     });
@@ -1830,13 +2015,15 @@ var TradeFeed = class {
       this.sources.rpc++;
       const logs = logAgreement(r.tx, events);
       if (logs) this.logs[logs]++;
-      return { ok: true, events };
+      this.notify(() => this.o.onRead?.(r.tx, events));
+      return { ok: true, events, curve: token.curve, sol: lamportsOf(r.tx, token.curve) };
     });
     this.cache.set(signature, job);
     if (this.cache.size > CACHE) this.cache.delete(this.cache.keys().next().value);
     return job;
   }
   keep(token, events) {
+    if (token.priceOnly) return;
     const match = matchesBalances(events, token.mint, token.curve);
     if (match !== null) this.count(match, events.signature);
     const times = /* @__PURE__ */ new Map();
@@ -1875,6 +2062,21 @@ var TradeFeed = class {
     return out;
   }
 };
+function spread(span, n) {
+  if (span.length <= n) return span;
+  return Array.from({ length: n }, (_, i) => span[Math.round(i * (span.length - 1) / (n - 1))]);
+}
+function changed(span) {
+  const out = [];
+  let left = -1;
+  for (let i = 0; i <= span.length; i++) {
+    if (i < span.length && !span[i].sol) continue;
+    const [a, b] = [span[left]?.sol, span[i]?.sol];
+    if (i - left > 1 && !(a && b && a.after === b.before)) out.push(span.slice(left + 1, i));
+    left = i;
+  }
+  return out.filter((s) => s.some((e) => !e.read));
+}
 function endAt(token, trades, slot) {
   const { ordered } = chainTrades(trades.filter((t) => t.slot <= slot), token.create.virtualTokenReserves);
   const last = ordered[ordered.length - 1];
@@ -1928,7 +2130,9 @@ function screenLogs(signature, slot, logs) {
   const analysis = { ...events, create, mintAuthorityRevoked: null, freezeAuthorityAbsent: null };
   const creation = { ok: true, signature, create, analysis, ms: 0 };
   const verdict = screenCreation(creation);
-  return verdict.kind === "excluded" || verdict.kind === "kill" && !events.truncated ? { creation, verdict } : null;
+  if (verdict.kind === "excluded") return { creation, verdict };
+  if (events.truncated || events.undecoded > 0 || create.isMayhemMode === void 0) return null;
+  return { creation, verdict: verdict.kind === "kill" ? verdict : { kind: "follow" } };
 }
 function screenFlow(v, limits = LIMITS) {
   if (!v.complete) return { kind: "blind", reason: v.reason };
@@ -1943,6 +2147,119 @@ function kill(stage, rule, detail) {
 }
 function pct(value) {
   return `${value.toFixed(1).replace(".", ",")} %`;
+}
+
+// src/pump/proof.ts
+async function prove(rpcUrl, o = {}) {
+  const wanted = o.tokens ?? 10;
+  const minTrades = o.minTrades ?? 3;
+  let credits = 0;
+  const rpc = o.rpc ?? new RpcQueue({ url: rpcUrl, onCredits: (n) => credits += n, ...o.rps ? { rps: o.rps } : {}, ...o.fetchFn ? { fetchFn: o.fetchFn } : {} });
+  const examples = [];
+  const robots = { silent: 0, all: 0, programs: /* @__PURE__ */ new Map() };
+  const feed = new TradeFeed({
+    rpc,
+    maxTransactions: 400,
+    onTrade: (_mint, t) => void examples.push(t),
+    onRead: (tx, events) => {
+      robots.all++;
+      if (events.trades.length > 0) return;
+      robots.silent++;
+      for (const id of programsOf(tx.meta?.logMessages ?? [])) robots.programs.set(id, (robots.programs.get(id) ?? 0) + 1);
+    }
+  });
+  const lines = [];
+  const skipped = {};
+  const skip = (why) => void (skipped[why] = (skipped[why] ?? 0) + 1);
+  const finish = (ok2) => ({ ok: ok2, text: redact(lines.join("\n"), secretsOf(rpcUrl)) });
+  const list2 = await rpc.call(
+    "getSignaturesForAddress",
+    [PUMP_MINT_AUTHORITY, { limit: 1e3, commitment: "confirmed" }]
+  );
+  if (!list2.ok || !list2.value) {
+    lines.push(`PREUVE IMPOSSIBLE : créations non listées, ${describe(list2)}`);
+    return finish(false);
+  }
+  const now = Date.now();
+  const ages = list2.value.filter((s) => s.err == null).map((s) => ({ ...s, age: now - (s.blockTime ?? 0) * 1e3 }));
+  const candidates = ages.filter((s) => s.age >= (o.minAgeMs ?? 6e4) && s.age <= (o.maxAgeMs ?? 18e5));
+  let tested = 0;
+  let good = 0;
+  let listed = 0;
+  let read = 0;
+  const kept = [];
+  for (const candidate of candidates) {
+    if (tested >= wanted) break;
+    const creation = await feed.readCreation(candidate.signature);
+    const verdict = screenCreation(creation);
+    if (!creation.ok || verdict.kind === "excluded") {
+      skip("reason" in verdict ? verdict.reason : "inconnu");
+      continue;
+    }
+    const { create, analysis } = creation;
+    feed.follow(creation, { priority: o.rpc ? 2 : 1 });
+    const v = await feed.verify(create.mint, { effort: "tout", deadlineMs: 18e4 });
+    feed.unfollow(create.mint);
+    if (/trop actif/.test(v.reason)) {
+      skip("trop actif pour le quota");
+      continue;
+    }
+    if (v.coverage.listed < minTrades) {
+      skip(`moins de ${minTrades} transactions`);
+      continue;
+    }
+    const mint = await feed.readMint(create.mint);
+    const agree = mint.ok && mint.authorities.mintAuthorityRevoked === analysis.mintAuthorityRevoked && mint.authorities.freezeAuthorityAbsent === analysis.freezeAuthorityAbsent;
+    const share = v.coverage.read / v.coverage.listed;
+    tested++;
+    listed += v.coverage.listed;
+    read += v.coverage.read;
+    if (v.complete && share >= 0.95 && agree) good++;
+    kept.push(creation.signature);
+    o.onProgress?.(tested, wanted);
+    lines.push(
+      `${tested}. ${create.mint} : ${v.coverage.read}/${v.coverage.listed} transactions lues (${(share * 100).toFixed(1)} %), ${v.complete ? "suite complète" : `INCOMPLET, ${v.reason}`}, ${v.snapshot.trades} trades, ${v.snapshot.uniqueBuyers} acheteurs, autorités ${agree ? "confirmées" : mint.ok ? "EN DÉSACCORD" : mint.reason}`
+    );
+  }
+  const { ok: balanced, mismatch } = feed.checks;
+  const ok = tested >= wanted && good === tested && mismatch === 0 && feed.undecoded === 0 && balanced > 0;
+  lines.unshift(
+    `${ok ? "PREUVE RÉUSSIE" : "PREUVE ÉCHOUÉE"} : ${good} token(s) sur ${tested} complets (il en faut ${wanted}), ${read}/${listed} transactions lues, ${balanced} contrôles de solde d'accord et ${mismatch} en écart, ${feed.undecoded} événement(s) indéchiffrable(s)`
+  );
+  const { same, none, cut, different } = feed.logs;
+  const compared = same + none + cut + different;
+  lines.push(
+    `Logs : ${same} transactions sur ${compared} y portent tous leurs trades${compared > 0 ? ` (${(same / compared * 100).toFixed(1)} %)` : ""}, ${cut} tronquées, ${none} sans trade, ${different} différentes`
+  );
+  if (robots.silent > 0) {
+    lines.push(`Transactions sans aucun trade : ${robots.silent} sur ${robots.all}. Programmes appelés : ${topOf(robots.programs, 5)}`);
+  }
+  if (mismatch > 0) lines.push(`Écarts à examiner : ${feed.checks.examples.join(" ")}`);
+  lines.push(`Écartés : ${Object.entries(skipped).map(([k, n]) => `${k} ${n}`).join(", ") || "aucun"}`);
+  lines.push(o.rpc ? "Appels comptés avec ceux de la mesure en cours" : `Appels : ${rpc.counts.ok} lus, ${rpc.counts.absent} absents, réponses 429 : ${rpc.throttled}, crédits : ${credits}`);
+  const shown = pick(examples);
+  if (shown.length > 0) lines.push("À comparer à la main avec un explorateur :");
+  for (const t of shown) {
+    lines.push(`   ${t.isBuy ? "ACHAT" : "VENTE"} ${Number(t.solAmount) / 1e9} SOL contre ${Number(t.tokenAmount) / 1e6} tokens, ${t.ixName ?? "?"}, wallet ${t.user}, ${t.signature}`);
+  }
+  if (o.onSample) {
+    for (const signature of [...kept.slice(0, 2), ...shown.map((t) => t.signature)]) {
+      const r = await feed.readTransaction(signature);
+      if (r.ok) o.onSample(signature, r.tx);
+    }
+  }
+  return finish(ok);
+}
+function topOf(counts, n) {
+  return [...counts].sort((a, b) => b[1] - a[1]).slice(0, n).map(([name, count]) => `${name} ${count}`).join(", ") || "aucun";
+}
+function pick(trades) {
+  const byKind = /* @__PURE__ */ new Map();
+  for (const t of trades) {
+    const kind = `${t.isBuy}:${t.ixName ?? ""}`;
+    if (!byKind.has(kind)) byKind.set(kind, t);
+  }
+  return [...byKind.values()].slice(0, 6);
 }
 
 // src/pump/diagnostic.ts
@@ -1975,12 +2292,12 @@ async function runDiagnostic(desk, o = {}) {
     );
     await sleep(Math.max(0, announcedAt + verifyAfterMs - Date.now()));
     const v = await desk.feed.verify(create.mint);
+    const c = await desk.feed.audit(create.mint);
     desk.feed.unfollow(create.mint, "diagnostic");
-    const c = v.coverage;
     blocks[rank] = [
       `${rank + 1}. ${create.mint.slice(0, 6)}… création lue en ${seconds(creation.ms)}, émission bloquée : ${yes(analysis.mintAuthorityRevoked)}, gel impossible : ${yes(analysis.freezeAuthorityAbsent)}`,
       `   mint à ${checks.map((ms) => ms / 1e3).join("/")} s : ${mint.join(" / ")}`,
-      `   trades : ${c.read} lus sur ${c.listed} listés, direct ${c.liveHeard} sur ${c.liveExpected}, ` + (v.complete ? "suite complète" : `INCOMPLET : ${v.reason}`),
+      `   ${v.snapshot.trades} trades, ${v.complete ? "suite complète" : `INCOMPLET : ${v.reason}`}, ${v.paid} transaction(s) payée(s), ` + (c ? `${c.liveHeard} entendues en direct sur ${c.liveExpected}` : "liste non relue"),
       `   ${v.snapshot.uniqueBuyers} acheteurs, dev ${number(v.snapshot.devPct, 1)} %, top 10 ${number(v.snapshot.top10Pct, 1)} %, vérifié en ${seconds(v.ms)}`
     ].join("\n");
   };
@@ -1988,6 +2305,11 @@ async function runDiagnostic(desk, o = {}) {
     announced++;
     if (taken >= wanted) return;
     const announcedAt = Date.now();
+    const quick = desk.sort(signature)?.verdict;
+    if (quick?.kind === "excluded") {
+      skipped[quick.reason] = (skipped[quick.reason] ?? 0) + 1;
+      return;
+    }
     jobs.push(
       desk.feed.readCreation(signature).then(async (creation) => {
         const verdict = screenCreation(creation);
@@ -2032,13 +2354,14 @@ function measureReport(desk, now = Date.now()) {
     `Crédits : ${Math.round(credits.perActiveHour(active))} par heure de marche, ${Math.round(credits.state.total)} au total`,
     `BLIND : ${rate === null ? "aucun token à juger" : `${number(rate * 100, 1)} % de ${outcomes.needed} token(s) à lire`}. Motifs : ${list(state.blind)}`,
     `Exclus : ${list(state.excluded)}. Refusés dès la création : ${list(state.killedAtCreation)}. Refusés sur leurs trades : ${list(state.killedOnFlow)}. Retenus : ${state.passed}`,
+    `Suivis : ${outcomes.followed} token(s), dont ${state.quiet} sans activité. Laissés de côté au hasard : ${state.ignored}`,
     ...plumbing(desk)
   ];
   return redact(lines.join("\n"), secretsOf(...desk.urls));
 }
 function plumbing(desk) {
   const { counts, throttled } = desk.rpc;
-  const { checks, callbackErrors, undecoded, sources, logs } = desk.feed;
+  const { checks, callbackErrors, undecoded, sources, logs, facts } = desk.feed;
   const failures = Object.entries(counts).filter(([kind, n]) => kind !== "ok" && kind !== "absent" && n > 0);
   const { refused } = desk.stream;
   return [
@@ -2052,7 +2375,11 @@ function plumbing(desk) {
     ]),
     `Abonnements refusés : ${refused.length === 0 ? "aucun" : refused.slice(-3).join(" ; ")}`,
     `Appels : ${counts.ok} lus, ${counts.absent} absents, échecs : ${list(Object.fromEntries(failures))}. Réponses 429 : ${throttled}`,
-    `Transactions lues : ${sources.logs} dans les logs (gratuit), ${sources.rpc} en entier, ${sources.truncated} logs tronqués`,
+    `Transactions lues : ${sources.logs} dans les logs (gratuit), ${sources.rpc} en entier, ${sources.truncated} logs tronqués, ${sources.noise} sans trade`,
+    `Vérifications : ${facts.free} gratuites, ${facts.mended} avec réparation, ${facts.lost} perdues, ${facts.reads} transactions payées. Abonnement à temps : ${facts.inTime}, trop tard : ${facts.late}`,
+    `Même bloc / blocs 1 à 2 / 3 à 10 / ensuite : trades ${facts.tradesAt.join(" / ")}, sans trade ${facts.noiseAt.join(" / ")}`,
+    `Programmes sans trade : ${topOf(facts.programs, 5)}`,
+    `Reçu : ${Object.entries(desk.stream.traffic).map(([use, t]) => `${use} ${number(t.bytes / 1e6, 1)} Mo (${t.messages})`).join(", ")}`,
     `Logs comparés à la transaction : identiques ${logs.same}, sans trade ${logs.none}, tronqués ${logs.cut}, différents ${logs.different}`,
     `Contrôles des trades : ${checks.ok} d'accord, ${checks.mismatch} écart(s) ${checks.examples.slice(0, 3).join(" ")}`.trim(),
     `Événements indéchiffrables : ${undecoded}. Erreurs de l'app : ${callbackErrors.count}${callbackErrors.last ? `, dernière : ${callbackErrors.last}` : ""}`
@@ -2143,19 +2470,25 @@ var CreditMeter = class {
   }
 };
 var OutcomeCounter = class {
-  constructor(state = { excluded: {}, killedAtCreation: {}, killedOnFlow: {}, blind: {}, passed: 0 }) {
-    this.state = state;
-  }
   state;
+  /** Une mesure enregistrée par une ancienne version n'a pas tous les compteurs. */
+  constructor(saved) {
+    this.state = { excluded: {}, killedAtCreation: {}, killedOnFlow: {}, blind: {}, passed: 0, ignored: 0, quiet: 0, ...saved };
+  }
   add(v) {
     if (v.kind === "excluded") bump(this.state.excluded, v.reason);
     else if (v.kind === "blind") bump(this.state.blind, family(v.reason));
     else if (v.kind === "pass") this.state.passed++;
+    else if (v.kind === "ignored" || v.kind === "quiet") this.state[v.kind]++;
     else if (v.kind === "kill") {
       bump(v.stage === "creation" ? this.state.killedAtCreation : this.state.killedOnFlow, v.rule);
     }
   }
-  /** Tokens dont il fallait lire les données : ni exclus, ni éliminés dès la création. */
+  /** Tokens suivis pour de bon, qui ont coûté des crédits. */
+  get followed() {
+    return this.needed + this.state.quiet;
+  }
+  /** Tokens dont il fallait lire les données : ni exclus, ni éliminés dès la création, ni sans activité. */
   get needed() {
     return total(this.state.blind) + total(this.state.killedOnFlow) + this.state.passed;
   }
@@ -2275,7 +2608,7 @@ var ReliableSocket = class {
       return this.note("message reçu illisible");
     }
     try {
-      this.o.onMessage(message2);
+      this.o.onMessage(message2, text.length);
     } catch (error) {
       this.note(error);
     }
@@ -2335,6 +2668,12 @@ var SolanaStream = class {
   /** Abonnements refusés par le fournisseur. */
   refused = [];
   id = 0;
+  traffic = {
+    battement: { messages: 0, bytes: 0 },
+    créations: { messages: 0, bytes: 0 },
+    trades: { messages: 0, bytes: 0 },
+    prix: { messages: 0, bytes: 0 }
+  };
   watches = /* @__PURE__ */ new Map();
   pending = /* @__PURE__ */ new Map();
   routes = /* @__PURE__ */ new Map();
@@ -2354,7 +2693,7 @@ var SolanaStream = class {
         this.subscribe({ kind: "slot", address: "" });
         for (const [address, handlers] of this.watches) this.subscribeAll(address, handlers);
       },
-      onMessage: (message2) => this.receive(message2)
+      onMessage: (message2, bytes) => this.receive(message2, bytes)
     });
   }
   /** Faux : ne plus se fier au prix en direct, lire la courbe avec feed.refreshCurve(). */
@@ -2373,16 +2712,26 @@ var SolanaStream = class {
       if (route.address === address) this.unsubscribe(route.kind, subscription);
     }
   }
+  /** Ne garde que le prix : les transactions de l'adresse n'arrivent plus, et ne coûtent plus rien. */
+  hush(address) {
+    const handlers = this.watches.get(address);
+    if (!handlers?.onSignature) return;
+    const { onSignature: _, onActive: __, ...rest } = handlers;
+    this.watches.set(address, rest);
+    for (const [subscription, route] of this.routes) {
+      if (route.address === address && route.kind === "logs") this.unsubscribe("logs", subscription);
+    }
+  }
   get watched() {
     return this.watches.size;
   }
   subscribeAll(address, handlers) {
+    if (handlers.onSignature) this.subscribe({ kind: "logs", address }, handlers.early);
     if (handlers.onAccount) this.subscribe({ kind: "account", address });
-    if (handlers.onSignature) this.subscribe({ kind: "logs", address });
   }
-  subscribe(route) {
+  subscribe(route, early = false) {
     const id = ++this.id;
-    const commitment = "confirmed";
+    const commitment = early ? "processed" : "confirmed";
     const params = route.kind === "slot" ? void 0 : route.kind === "logs" ? [{ mentions: [route.address] }, { commitment }] : [route.address, { encoding: "base64", commitment }];
     const sent = this.socket.send({ jsonrpc: "2.0", id, method: `${route.kind}Subscribe`, params });
     if (sent) this.pending.set(id, route);
@@ -2391,12 +2740,15 @@ var SolanaStream = class {
     this.routes.delete(subscription);
     this.socket.send({ jsonrpc: "2.0", id: ++this.id, method: `${kind}Unsubscribe`, params: [subscription] });
   }
-  receive(m) {
+  receive(m, bytes) {
     if (!m) return;
     if (m.id !== void 0) return this.acknowledge(m, m.id);
     const route = this.routes.get(m.params?.subscription ?? -1);
     const result = m.params?.result;
     if (!route || !result) return;
+    const use = route.kind === "slot" ? "battement" : route.kind === "account" ? "prix" : this.watches.get(route.address)?.early ? "créations" : "trades";
+    this.traffic[use].messages++;
+    this.traffic[use].bytes += bytes;
     if (route.kind === "slot") {
       this.slot = Math.max(this.slot, result.slot ?? 0);
       return;
@@ -2421,11 +2773,13 @@ var SolanaStream = class {
       if (this.refused.length > 50) this.refused.shift();
       return;
     }
-    if (route.kind !== "slot" && !this.watches.has(route.address)) {
+    const watch = this.watches.get(route.address);
+    if (route.kind !== "slot" && !(route.kind === "logs" ? watch?.onSignature : watch)) {
       return this.unsubscribe(route.kind, m.result);
     }
     this.routes.set(m.result, route);
-    if (route.kind === "logs") this.watches.get(route.address)?.onActive?.(this.slot);
+    if (route.kind === "logs") watch?.onActive?.(this.slot);
+    if (route.kind === "account") watch?.onAccountActive?.();
   }
 };
 function websocketUrl(rpcUrl) {
@@ -2453,7 +2807,7 @@ var Desk = class {
   constructor(o) {
     this.version = o.version ?? "";
     this.urls = [o.rpcUrl, ...o.pumpPortalUrl ? [o.pumpPortalUrl] : []];
-    this.credits = new CreditMeter(o.caps ?? { perHour: 8e3, total: 2e5 });
+    this.credits = new CreditMeter(o.caps ?? { perHour: 8e3, total: 9e5 });
     const connect2 = o.connect ? { connect: o.connect } : {};
     this.rpc = new RpcQueue({
       url: o.rpcUrl,
@@ -2545,36 +2899,15 @@ var Desk = class {
   sockets() {
     return [this.stream.socket.status(), ...this.portal ? [this.portal.status()] : []];
   }
-  /** Tri gratuit d'après les logs, puis lecture de la création si le token est encore candidat. */
-  async examine(signature) {
+  /** Tri gratuit, d'après les logs de l'annonce. null : ils manquent ou sont coupés. */
+  sort(signature) {
     const birth = this.births.get(signature);
-    this.births.delete(signature);
-    const quick = birth ? screenLogs(signature, birth.slot, birth.logs) : null;
-    if (quick) return quick;
+    return birth ? screenLogs(signature, birth.slot, birth.logs) : null;
+  }
+  /** Lecture complète de la création, pour un crédit. */
+  async examine(signature) {
     const creation = await this.feed.readCreation(signature);
     return { creation, verdict: screenCreation(creation) };
-  }
-  /**
-   * Suit un token de l'annonce au verdict. Avec « pass », le token reste suivi : l'app applique alors
-   * sa règle d'entrée, puis appelle feed.unfollow(mint) si elle n'achète pas ou après la vente.
-   */
-  async inspect(signature, o) {
-    const announcedAt = Date.now();
-    const first = await this.examine(signature);
-    const { creation } = first;
-    let { verdict } = first;
-    let verification = null;
-    if (creation.ok && verdict.kind === "follow") {
-      this.feed.follow(creation, { eager: true });
-      await sleep(Math.max(0, announcedAt + o.decideAfterMs - Date.now()));
-      if (this.feed.followed.includes(creation.create.mint)) {
-        verification = await this.feed.verify(creation.create.mint, o.deadlineMs ? { deadlineMs: o.deadlineMs } : {});
-        verdict = screenFlow(verification);
-      } else verdict = { kind: "blind", reason: "suivi interrompu par l'app" };
-      if (verdict.kind !== "pass") this.feed.unfollow(creation.create.mint);
-    }
-    if (this.started) this.outcomes.add(verdict);
-    return { creation, verification, verdict };
   }
   /** Texte du bouton « Diagnostic ». Dure 2 minutes. */
   diagnostic(o) {
@@ -2976,10 +3309,12 @@ var RECORD_MS = 36e4;
 var SLOT_MS2 = 400;
 var KEEP = 400;
 var ASLEEP_MS = 5e3;
+var WORTH = 35;
 var Engine = class {
   constructor(o) {
     this.o = o;
     this.rules = o.saved?.rules ?? o.rules;
+    this.target = o.creditsPerHour ?? 0;
     this.startedAt = o.saved?.startedAt ?? Date.now();
     this.trader = new Trader(
       this.rules,
@@ -3016,7 +3351,7 @@ var Engine = class {
       ...o.connect ? { connect: o.connect } : {},
       ...o.fetchFn ? { fetchFn: o.fetchFn } : {},
       ...o.rps ? { rps: o.rps } : {},
-      ...o.pumpPortalUrl ? { pumpPortalUrl: o.pumpPortalUrl } : {},
+      ...this.target ? { caps: { perHour: this.target * 3, total: 9e5 } } : {},
       onTrade: (mint, trade) => this.onTrade(mint, trade),
       onCurve: (mint, state, slot) => this.onCurve(mint, state, slot)
     });
@@ -3039,19 +3374,28 @@ var Engine = class {
   /** Augmente à chaque changement : l'interface redessine seulement si besoin. */
   version = 0;
   stopping = false;
+  /** Part des nouveaux tokens suivis. Ils sont tirés au hasard, donc la mesure reste juste. */
+  share = 1;
   byMint = /* @__PURE__ */ new Map();
   recorded = /* @__PURE__ */ new Set();
   refused = /* @__PURE__ */ new Set();
   timer = null;
   lastStep = 0;
   lastRefresh = 0;
+  lastPace = 0;
+  liveSince = 0;
+  target;
+  /** Crédits et heures de marche au dernier changement de rythme. */
+  base = { credits: 0, hours: 0 };
   onStopped = null;
   get running() {
     return this.timer !== null;
   }
   start() {
     if (this.timer) return;
-    this.lastStep = Date.now();
+    this.lastStep = this.liveSince = Date.now();
+    this.rebase();
+    this.pace(this.lastStep);
     this.desk.start();
     this.timer = setInterval(() => this.step(), 250);
   }
@@ -3059,7 +3403,7 @@ var Engine = class {
   stop() {
     if (!this.timer) return Promise.resolve();
     this.stopping = true;
-    for (const p of [...this.trader.state.positions]) this.trader.sell(p.mint, "vente manuelle", Date.now());
+    this.sellAll(Date.now());
     return new Promise((resolve2) => this.onStopped = resolve2);
   }
   /** Coupure immédiate, par exemple avant de quitter la page. */
@@ -3070,9 +3414,23 @@ var Engine = class {
     this.onStopped?.();
     this.onStopped = null;
   }
+  /** Change le rythme en cours de route. Les règles, elles, ne bougent pas. */
+  setCreditsPerHour(target) {
+    this.target = target;
+    this.desk.credits.caps.perHour = target * 3;
+    this.rebase();
+    if (this.timer) this.pace(Date.now());
+    this.version++;
+  }
+  rebase() {
+    this.base = { credits: this.desk.credits.state.total, hours: this.desk.uptime.state.activeMs / 36e5 };
+  }
   sell(mint) {
     this.trader.sell(mint, "vente manuelle", Date.now());
     this.version++;
+  }
+  sellAll(now) {
+    for (const p of [...this.trader.state.positions]) this.trader.sell(p.mint, "vente manuelle", now);
   }
   save() {
     return structuredClone({
@@ -3088,6 +3446,13 @@ var Engine = class {
   // ---------------------------------------------------------------- parcours d'un token
   async welcome(signature) {
     if (this.stopping) return;
+    const quick = this.desk.sort(signature);
+    const costly = !quick || quick.verdict.kind === "follow";
+    if (costly && (hash01(signature) >= this.share || this.desk.credits.budget(1) !== null)) {
+      this.desk.outcomes.add({ kind: "ignored" });
+      this.version++;
+      return;
+    }
     const c = {
       signature,
       mint: "",
@@ -3109,12 +3474,16 @@ var Engine = class {
       creation: null,
       slot0: 0,
       wallets: /* @__PURE__ */ new Map(),
-      holeMs: 0
+      holeMs: 0,
+      grouped: 0,
+      priceOnly: false,
+      early: false,
+      asked: false
     };
     this.candidates.unshift(c);
     if (this.candidates.length > KEEP) this.candidates.length = KEEP;
     this.version++;
-    const { creation, verdict } = await this.desk.examine(signature);
+    const { creation, verdict } = quick ?? await this.desk.examine(signature);
     if (creation.ok) {
       const { create, analysis } = creation;
       Object.assign(c, { mint: create.mint, curve: create.bondingCurve, symbol: clean(create.symbol, 12), name: clean(create.name, 32), slot0: analysis.slot, creation });
@@ -3123,13 +3492,10 @@ var Engine = class {
       c.wallets.set(create.user, 0).set(create.creator, 0);
     } else c.name = "Création non lue";
     this.note("éclaireur", `${c.symbol} vient d'être créé`, "", c.mint);
-    if (verdict.kind !== "follow" || !creation.ok) {
-      this.desk.outcomes.add(verdict);
-      return this.conclude(c, verdict);
-    }
+    if (verdict.kind !== "follow" || !creation.ok) return this.settle(c, verdict);
     c.stage = "observation";
     this.byMint.set(c.mint, c);
-    this.desk.feed.follow(creation, { eager: true });
+    this.desk.feed.follow(creation);
     this.version++;
   }
   onTrade(mint, trade) {
@@ -3150,12 +3516,24 @@ var Engine = class {
     if (last && last.t > tick.t) c.ticks.sort((a, b) => a.t - b.t);
     else if (!this.desk.feed.curve(mint)) c.reserves = { vSol: tick.vSol, vTokens: tick.vTokens };
     this.version++;
+    if (who === 0 || !trade.isBuy || trade.slot !== c.slot0 || c.stage !== "observation") return;
+    c.grouped += Number(trade.tokenAmount) / Number(c.creation.create.tokenTotalSupply) * 100;
+    if (c.grouped > LIMITS.bundle) this.settle(c, { kind: "kill", stage: "flow", rule: "achats groupés", reason: `achats groupés : ${pct3(c.grouped)}` });
   }
-  onCurve(mint, state, _slot) {
+  /** Dans « prix seul », chaque changement de la courbe devient un point de la courbe de prix. */
+  trace(c, slot) {
+    const last = c.ticks[c.ticks.length - 1];
+    const next = c.reserves;
+    const change = last ? next.vSol - last.vSol : 0;
+    if (!last || Math.abs(change) < 1e-9 || next.vTokens <= 0) return;
+    c.ticks.push({ t: Math.max(last.t, (slot - c.slot0) * SLOT_MS2), ...next, side: change > 0 ? 1 : -1, sol: Math.abs(change), who: -1 });
+  }
+  onCurve(mint, state, slot) {
     if (Date.now() - this.lastStep > ASLEEP_MS) this.step();
     const c = this.byMint.get(mint);
     if (!c) return;
     c.reserves = { vSol: Number(state.virtualQuoteReserves) / 1e9, vTokens: Number(state.virtualTokenReserves) / 1e6 };
+    if (c.priceOnly) this.trace(c, slot);
     if (state.complete || c.reserves.vTokens <= 0) this.trader.sell(mint, "courbe terminée", Date.now());
     else this.trader.onPrice(mint, c.reserves, Date.now());
     this.version++;
@@ -3183,15 +3561,39 @@ var Engine = class {
       }
     }
     for (const c of this.byMint.values()) this.review(c, now);
-    if (this.stopping && positions.length === 0) this.halt();
+    if (now - this.lastPace > 2e4) this.pace(now);
+    if (!this.stopping) return;
+    this.sellAll(now);
+    if (this.trader.state.positions.length === 0) this.halt();
+  }
+  /** Ce qu'un token suivi coûte, et combien il en naît : la part à suivre s'en déduit. */
+  pace(now) {
+    this.lastPace = now;
+    const { target } = this;
+    if (!target) return;
+    const { credits, outcomes, uptime, stream } = this.desk;
+    const hours = uptime.state.activeMs / 36e5;
+    const live = (now - this.liveSince) / 36e5;
+    const { battement, créations } = stream.traffic;
+    const fixed = 60 + (live > 0.03 ? (battement.bytes + créations.bytes) * 2 / 1e5 / live : 350);
+    const each = (Math.max(0, credits.state.total - fixed * hours) + 120) / (outcomes.followed + 10);
+    const born = (outcomes.followed + outcomes.state.ignored + 48) / (hours + 0.1);
+    const ahead = (target * (hours - this.base.hours) - (credits.state.total - this.base.credits)) / target;
+    const room = target - fixed + clamp(ahead * 4, -0.6, 0.6) * target;
+    this.share = clamp(room / (each * born), 0.02, 1);
   }
   review(c, now) {
     const age = now - c.bornAt;
     if (c.recording && age > RECORD_MS) return this.archive(c);
+    this.lighten(c, age);
     if (c.stage !== "observation") return;
     c.signal = signalAt(c.ticks, age);
     c.best = Math.max(c.best, c.signal.score);
-    const { fromS, untilS } = this.rules.entry;
+    const { fromS, untilS, minScore } = this.rules.entry;
+    if (!c.early && age > 4e3 && c.signal.score >= minScore - 14) {
+      c.early = true;
+      void this.desk.feed.verify(c.mint, { deadlineMs: 15e3 }).catch(() => void 0);
+    }
     if (age < fromS * 1e3) return;
     if (age > untilS * 1e3 || this.stopping) return void this.verify(c, false);
     if (!wants(c.signal, this.rules)) return;
@@ -3205,20 +3607,46 @@ var Engine = class {
   }
   async verify(c, buy) {
     c.stage = "vérification";
-    if (buy) this.note("analyste", `${c.symbol} obtient ${c.signal.score} sur 100, achat demandé`, "", c.mint);
-    const v = await this.desk.feed.verify(c.mint);
+    const poor = c.reason || `meilleur score ${c.best} sur 100, il en faut ${this.rules.entry.minScore}`;
+    if (!buy && c.best < WORTH) {
+      this.desk.outcomes.add({ kind: "quiet" });
+      return this.finish(c, "sans signal", poor);
+    }
+    if (buy && !c.asked) this.note("analyste", `${c.symbol} obtient ${c.signal.score} sur 100, achat demandé`, "", c.mint);
+    c.asked ||= buy;
+    const { feed } = this.desk;
+    const [v, creation] = await Promise.all([
+      feed.verify(c.mint, buy ? { deadlineMs: 8e3 } : { deadlineMs: 2e4, maxReads: 40 }),
+      buy ? feed.confirmCreation(c.mint) : null
+    ]);
     c.snapshot = v.snapshot;
-    const verdict = screenFlow(v);
-    this.desk.outcomes.add(verdict);
-    if (v.complete) this.note("comptable", `${c.symbol} : ${v.snapshot.trades} trades, aucun ne manque`, "", c.mint);
-    if (verdict.kind !== "pass") return this.conclude(c, verdict);
-    if (!buy) return this.finish(c, "sans signal", c.reason || `meilleur score ${c.best} sur 100, il en faut ${this.rules.entry.minScore}`);
+    let verdict = screenFlow(v);
+    const first = creation && screenCreation(creation);
+    if (first && first.kind !== "follow") verdict = first;
+    if (verdict.kind !== "pass") return this.settle(c, verdict);
     const now = Date.now();
+    if (buy && !this.stopping) {
+      c.signal = signalAt(c.ticks, now - c.bornAt);
+      if (!wants(c.signal, this.rules)) return void (c.stage = "observation");
+    }
+    this.desk.outcomes.add(verdict);
+    this.note("comptable", `${c.symbol} : ${v.snapshot.trades} trades, aucun ne manque`, "", c.mint);
+    if (!buy) return this.finish(c, "sans signal", poor);
     const why = this.stopping ? "arrêt demandé" : this.trader.blocked(now);
     if (why || !c.reserves || !this.trader.buy(c, c.reserves, now)) return this.finish(c, "sans signal", why ?? "prix inconnu");
     c.stage = "achat";
-    this.desk.feed.follow(c.creation, { eager: true, priority: 0 });
+    feed.setPriority(c.mint, 0);
     this.version++;
+  }
+  /** Après la fenêtre d'achat, seul le prix compte. Avant, le labo a besoin de chaque trade pour essayer d'autres règles. */
+  lighten(c, age) {
+    if (c.priceOnly || c.stage === "observation" || c.stage === "vérification" || age < this.rules.entry.untilS * 1e3) return;
+    c.priceOnly = true;
+    this.desk.feed.priceOnly(c.mint);
+  }
+  settle(c, verdict) {
+    this.desk.outcomes.add(verdict);
+    this.conclude(c, verdict);
   }
   conclude(c, verdict) {
     if (verdict.kind === "excluded") return this.finish(c, "exclu", verdict.reason);
@@ -3239,38 +3667,26 @@ var Engine = class {
     this.counts[outcome]++;
     this.version++;
     if (!c.mint) return;
-    this.desk.feed.unfollow(c.mint);
-    const useful = outcome === "sans signal" || outcome === "acheté" || outcome === "raté";
-    if (useful && this.byMint.has(c.mint) && !this.stopping && this.recording < 40) this.record(c);
-    else if (useful) this.archive(c);
-    else this.byMint.delete(c.mint);
+    const useful = outcome === "sans signal" && c.best >= WORTH || outcome === "acheté" || outcome === "raté";
+    if (useful && this.byMint.has(c.mint) && !this.stopping && this.recording < 40) {
+      c.recording = true;
+      this.desk.feed.setPriority(c.mint, 2);
+      this.lighten(c, c.doneAt - c.bornAt);
+    } else if (useful) this.archive(c);
+    else {
+      this.byMint.delete(c.mint);
+      this.desk.feed.unfollow(c.mint);
+    }
   }
   get recording() {
     let n = 0;
     for (const c of this.byMint.values()) if (c.recording) n++;
     return n;
   }
-  record(c) {
-    c.recording = true;
-    this.desk.stream.watch(c.curve, {
-      onAccount: (data, slot) => {
-        const state = decodeBondingCurve(data);
-        const last = c.ticks[c.ticks.length - 1];
-        if (!state || !last) return;
-        const next = { vSol: Number(state.virtualQuoteReserves) / 1e9, vTokens: Number(state.virtualTokenReserves) / 1e6 };
-        c.reserves = next;
-        const change = next.vSol - last.vSol;
-        if (Math.abs(change) < 1e-9 || next.vTokens <= 0) return;
-        const t = Math.max(last.t, (slot - c.slot0) * SLOT_MS2);
-        c.ticks.push({ t, ...next, side: change > 0 ? 1 : -1, sol: Math.abs(change), who: -1 });
-        this.version++;
-      }
-    });
-  }
   archive(c) {
-    if (c.recording) this.desk.stream.unwatch(c.curve);
     c.recording = false;
     this.byMint.delete(c.mint);
+    this.desk.feed.unfollow(c.mint);
     if (this.recorded.has(c.mint)) return;
     this.recorded.add(c.mint);
     if (c.holeMs > 5e3) return;
@@ -3287,6 +3703,7 @@ function clean(text, max) {
   return plain.length > max ? `${plain.slice(0, max - 1).join("")}…` : plain.join("") || "sans nom";
 }
 var sol = (x) => x.toFixed(3).replace(".", ",");
+var pct3 = (x) => `${x.toFixed(1).replace(".", ",")} %`;
 var signed = (x, digits) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(digits).replace(".", ",")}`;
 var message = (error) => error instanceof Error ? error.message : String(error);
 
@@ -3423,102 +3840,6 @@ function wait(r) {
     r.onsuccess = () => resolve2(r.result);
     r.onerror = () => reject(r.error);
   });
-}
-
-// src/pump/proof.ts
-async function prove(rpcUrl, o = {}) {
-  const wanted = o.tokens ?? 10;
-  const minTrades = o.minTrades ?? 3;
-  let credits = 0;
-  const rpc = o.rpc ?? new RpcQueue({ url: rpcUrl, onCredits: (n) => credits += n, ...o.rps ? { rps: o.rps } : {}, ...o.fetchFn ? { fetchFn: o.fetchFn } : {} });
-  const examples = [];
-  const feed = new TradeFeed({ rpc, maxTransactions: 400, onTrade: (_mint, t) => void examples.push(t) });
-  const lines = [];
-  const skipped = {};
-  const skip = (why) => void (skipped[why] = (skipped[why] ?? 0) + 1);
-  const finish = (ok2) => ({ ok: ok2, text: redact(lines.join("\n"), secretsOf(rpcUrl)) });
-  const list2 = await rpc.call(
-    "getSignaturesForAddress",
-    [PUMP_MINT_AUTHORITY, { limit: 1e3, commitment: "confirmed" }]
-  );
-  if (!list2.ok || !list2.value) {
-    lines.push(`PREUVE IMPOSSIBLE : créations non listées, ${describe(list2)}`);
-    return finish(false);
-  }
-  const now = Date.now();
-  const ages = list2.value.filter((s) => s.err == null).map((s) => ({ ...s, age: now - (s.blockTime ?? 0) * 1e3 }));
-  const candidates = ages.filter((s) => s.age >= (o.minAgeMs ?? 6e4) && s.age <= (o.maxAgeMs ?? 18e5));
-  let tested = 0;
-  let good = 0;
-  let listed = 0;
-  let read = 0;
-  const kept = [];
-  for (const candidate of candidates) {
-    if (tested >= wanted) break;
-    const creation = await feed.readCreation(candidate.signature);
-    const verdict = screenCreation(creation);
-    if (!creation.ok || verdict.kind === "excluded") {
-      skip("reason" in verdict ? verdict.reason : "inconnu");
-      continue;
-    }
-    const { create, analysis } = creation;
-    feed.follow(creation, { priority: o.rpc ? 2 : 1 });
-    const v = await feed.verify(create.mint, { deadlineMs: 18e4 });
-    feed.unfollow(create.mint);
-    if (/trop actif/.test(v.reason)) {
-      skip("trop actif pour le quota");
-      continue;
-    }
-    if (v.coverage.listed < minTrades) {
-      skip(`moins de ${minTrades} transactions`);
-      continue;
-    }
-    const mint = await feed.readMint(create.mint);
-    const agree = mint.ok && mint.authorities.mintAuthorityRevoked === analysis.mintAuthorityRevoked && mint.authorities.freezeAuthorityAbsent === analysis.freezeAuthorityAbsent;
-    const share = v.coverage.read / v.coverage.listed;
-    tested++;
-    listed += v.coverage.listed;
-    read += v.coverage.read;
-    if (v.complete && share >= 0.95 && agree) good++;
-    kept.push(creation.signature);
-    o.onProgress?.(tested, wanted);
-    lines.push(
-      `${tested}. ${create.mint} : ${v.coverage.read}/${v.coverage.listed} transactions lues (${(share * 100).toFixed(1)} %), ${v.complete ? "suite complète" : `INCOMPLET, ${v.reason}`}, ${v.snapshot.trades} trades, ${v.snapshot.uniqueBuyers} acheteurs, autorités ${agree ? "confirmées" : mint.ok ? "EN DÉSACCORD" : mint.reason}`
-    );
-  }
-  const { ok: balanced, mismatch } = feed.checks;
-  const ok = tested >= wanted && good === tested && mismatch === 0 && feed.undecoded === 0 && balanced > 0;
-  lines.unshift(
-    `${ok ? "PREUVE RÉUSSIE" : "PREUVE ÉCHOUÉE"} : ${good} token(s) sur ${tested} complets (il en faut ${wanted}), ${read}/${listed} transactions lues, ${balanced} contrôles de solde d'accord et ${mismatch} en écart, ${feed.undecoded} événement(s) indéchiffrable(s)`
-  );
-  const { same, none, cut, different } = feed.logs;
-  const compared = same + none + cut + different;
-  lines.push(
-    `Logs : ${same} transactions sur ${compared} y portent tous leurs trades${compared > 0 ? ` (${(same / compared * 100).toFixed(1)} %)` : ""}, ${cut} tronquées, ${none} sans trade, ${different} différentes`
-  );
-  if (mismatch > 0) lines.push(`Écarts à examiner : ${feed.checks.examples.join(" ")}`);
-  lines.push(`Écartés : ${Object.entries(skipped).map(([k, n]) => `${k} ${n}`).join(", ") || "aucun"}`);
-  lines.push(o.rpc ? "Appels comptés avec ceux de la mesure en cours" : `Appels : ${rpc.counts.ok} lus, ${rpc.counts.absent} absents, réponses 429 : ${rpc.throttled}, crédits : ${credits}`);
-  const shown = pick(examples);
-  if (shown.length > 0) lines.push("À comparer à la main avec un explorateur :");
-  for (const t of shown) {
-    lines.push(`   ${t.isBuy ? "ACHAT" : "VENTE"} ${Number(t.solAmount) / 1e9} SOL contre ${Number(t.tokenAmount) / 1e6} tokens, ${t.ixName ?? "?"}, wallet ${t.user}, ${t.signature}`);
-  }
-  if (o.onSample) {
-    for (const signature of [...kept.slice(0, 2), ...shown.map((t) => t.signature)]) {
-      const r = await feed.readTransaction(signature);
-      if (r.ok) o.onSample(signature, r.tx);
-    }
-  }
-  return finish(ok);
-}
-function pick(trades) {
-  const byKind = /* @__PURE__ */ new Map();
-  for (const t of trades) {
-    const kind = `${t.isBuy}:${t.ixName ?? ""}`;
-    if (!byKind.has(kind)) byKind.set(kind, t);
-  }
-  return [...byKind.values()].slice(0, 6);
 }
 
 // src/ui/chart.ts
@@ -3731,6 +4052,8 @@ function demoStart(rules, now) {
         killedAtCreation: { dev: 118, "achats groupés": 73 },
         killedOnFlow: { "top 10": 19, dev: 4 },
         blind: { "N transaction(s) non lue(s) sur N : lecture trop lente": 11 },
+        ignored: 1260,
+        quiet: 655,
         passed: recordings.length
       },
       credits: { total: 24260, minutes: Array.from({ length: 60 }, (_, i) => [minute - 59 + i, 14 + rnd() * 13]) },
@@ -3837,7 +4160,7 @@ var NB = " ";
 var num = (x, digits = 0) => Number.isFinite(x) ? x.toLocaleString("fr-FR", { minimumFractionDigits: digits, maximumFractionDigits: digits }).replace(/[\u202f ]/g, NB) : "–";
 var many = (n, one, more = `${one}s`) => `${num(n)}${NB}${Math.abs(n) < 2 ? one : more}`;
 var signed2 = (x, digits = 0) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${num(Math.abs(x), digits)}`;
-var pct3 = (x, digits = 0) => `${num(x, digits)}${NB}%`;
+var pct4 = (x, digits = 0) => `${num(x, digits)}${NB}%`;
 var spct = (x, digits = 1) => `${signed2(x, digits)}${NB}%`;
 var sol2 = (x, digits = 4) => `${num(x, digits)}${NB}SOL`;
 var ssol = (x, digits = 4) => `${signed2(x, digits)}${NB}SOL`;
@@ -4218,12 +4541,15 @@ function line(g, x1, y1, x2, y2) {
 
 // src/ui/app.ts
 var VIEWS = ["direct", "tokens", "journal", "labo", "fiabilite"];
+var DAILY_CREDITS = 31200;
+var creditsPerHour = (hours) => Math.round(DAILY_CREDITS / hours);
 var $ = (id) => document.getElementById(id);
 var caged = window.top !== window.self || /claude/i.test(location.hostname);
 var CAPITAL = 1;
+var FRESH = { mode: "demo", rules: RULES_B, awake: true, trials: 0, hours: 8 };
 var App = class {
   store = new Store();
-  settings = { mode: "demo", rules: RULES_B, awake: true, trials: 0 };
+  settings = { ...FRESH };
   rpcUrl = "";
   engine = null;
   market = null;
@@ -4293,7 +4619,7 @@ var App = class {
       rpcUrl: "https://demo.invalid/",
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.1",
+      version: "1.2",
       saved,
       past,
       connect: this.market.connect,
@@ -4312,8 +4638,9 @@ var App = class {
       rpcUrl: this.rpcUrl,
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.1",
+      version: "1.2",
       ...saved ? { saved } : {},
+      creditsPerHour: creditsPerHour(this.settings.hours),
       onRecording: (r) => this.recorded(r),
       onSave: () => void this.save()
     });
@@ -4334,7 +4661,7 @@ var App = class {
     this.recordings = await this.store.recordings().catch(() => []);
     const run = await this.store.get("run").catch(() => void 0);
     if (run && await this.store.get("active").catch(() => false)) this.startReal(run);
-    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.1", saved: run });
+    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.2", saved: run });
   }
   shutdown() {
     this.engine?.halt();
@@ -4410,6 +4737,11 @@ var App = class {
         this.goReal();
         this.open({ kind: "reglages" });
       },
+      rythme: () => {
+        this.settings.hours = Number(id);
+        if (this.settings.mode === "reel") this.engine?.setCreditsPerHour(creditsPerHour(this.settings.hours));
+        void this.save();
+      },
       demarrer: () => this.startMeasure(),
       arreter: () => this.stopMeasure(),
       tester: () => this.testKey(),
@@ -4434,7 +4766,7 @@ var App = class {
         this.recordings = [];
         this.rpcUrl = "";
         void this.store.clear().then(() => {
-          this.settings = { mode: "demo", rules: RULES_B, awake: true, trials: 0 };
+          this.settings = { ...FRESH };
           this.startDemo();
           this.toast("Mémoire effacée");
         });
@@ -4639,7 +4971,7 @@ var App = class {
     const intro = demo ? `<p class="avis plein"><span><b>Démo.</b> Tout est inventé.</span><button type="button" data-do="passer">Vrai marché</button></p>` : !e?.running ? this.welcome() : this.trouble(e, now);
     if (!e) return intro;
     const { state, rules } = e.trader;
-    const why = state.halted ? `Arrêt du jour : −${pct3(rules.dailyStopPct)} atteint. Reprise demain.` : "";
+    const why = state.halted ? `Arrêt du jour : −${pct4(rules.dailyStopPct)} atteint. Reprise demain. D'ici là, les tokens restent enregistrés pour le labo.` : "";
     const free = Math.max(0, rules.maxPositions - state.positions.length);
     const team = AGENTS.map(({ who, name, role, icon: icon2 }) => {
       const n = e.notes.find((x) => x.who === who);
@@ -4648,7 +4980,7 @@ var App = class {
     const recent = e.candidates.filter((c) => c.mint && c.outcome !== "exclu").slice(0, 6);
     return `${intro}<div class="col">
       <section class="o1"><h2>${state.positions.length === 0 ? "Aucune position ouverte" : state.positions.length === 1 ? "Une position ouverte" : `${state.positions.length} positions ouvertes`}</h2>
-        <div class="tickets">${state.positions.map((p) => this.ticket(p, now)).join("")}${free > 0 ? `<p class="libre" data-k="libre">${why || `${free === 1 ? "Une place libre" : `${free} places libres`}. Mise : ${pct3(rules.stakePct)} du solde, soit ${sol2(e.trader.stake(), 3)}.`}</p>` : ""}</div></section>
+        <div class="tickets">${state.positions.map((p) => this.ticket(p, now)).join("")}${free > 0 ? `<p class="libre" data-k="libre">${why || `${free === 1 ? "Une place libre" : `${free} places libres`}. Mise : ${pct4(rules.stakePct)} du solde, soit ${sol2(e.trader.stake(), 3)}.`}</p>` : ""}</div></section>
       ${recent.length ? `<section class="o3"><h2>Derniers tokens examinés</h2><ul class="liste">${recent.map((c) => this.row(c, now)).join("")}</ul>
         <div class="rang"><a class="bouton leger petit" href="#tokens">Voir tous les tokens</a></div></section>` : ""}</div>
       <div class="col"><section class="o2"><h2>Ce que fait l'équipe</h2><p class="note">Six modules automatiques, sans IA : avec les mêmes données, ils prennent toujours les mêmes décisions.</p>
@@ -4682,7 +5014,7 @@ var App = class {
         `<button class="bouton fort" type="button" data-do="preuve"${this.tool.busy ? " disabled" : ""}>Lancer la preuve</button><button class="bouton leger" type="button" data-do="demarrer">Démarrer la mesure</button>`
       );
     }
-    return card("Prêt à mesurer", "L'app achète et vend avec 1 SOL fictif sur les vrais tokens pump.fun. Garde cette page ouverte et l'appareil branché : si l'écran se verrouille, la mesure se met en pause.", `<button class="bouton fort" type="button" data-do="demarrer">Démarrer la mesure</button>`);
+    return card("Prêt à mesurer", "L'app achète et vend avec 1 SOL fictif sur les vrais tokens pump.fun. Garde cette page ouverte, l'appareil branché et en Wi-Fi : si l'écran se verrouille, la mesure se met en pause.", `<button class="bouton fort" type="button" data-do="demarrer">Démarrer la mesure</button>`);
   }
   ticket(p, now) {
     const e = this.engine;
@@ -4707,7 +5039,7 @@ var App = class {
   row(c, now) {
     const held = this.engine?.trader.find(c.mint);
     const result = c.trade ? `<span class="n">${arrow(c.trade.pnl)}${spct(c.trade.pnlPct)}</span><small>${c.trade.reason}</small>` : held ? `<span class="puce achat">En position</span>` : c.outcome ? `<span class="puce">${NAMES2[c.outcome]}</span>` : `<span class="puce vif n">${c.signal ? `${c.signal.score} sur 100` : "Lecture"}</span>`;
-    const why = c.trade ? `acheté puis vendu` : c.outcome ? c.reason : c.stage === "vérification" ? "vérification des trades" : c.reason || (c.signal ? `${many(c.signal.buyers, "acheteur")}, courbe à ${pct3(c.signal.curvePct, 1)}` : "");
+    const why = c.trade ? `acheté puis vendu` : c.outcome ? c.reason : c.stage === "vérification" ? "vérification des trades" : c.reason || (c.signal ? `${many(c.signal.buyers, "acheteur")}, courbe à ${pct4(c.signal.curvePct, 1)}` : "");
     return `<li data-k="${esc(c.signature)}"><button type="button" data-do="token" data-id="${esc(c.mint)}"><span><span class="qui"><b>${esc(c.symbol)}</b><small>${esc(c.name)}, ${ago(c.bornAt, now)}</small></span><span class="pourquoi">${esc(why)}</span></span>${c.ticks.length > 7 ? spark(c.ticks.map(price), 76, 30) : ""}<span class="res">${result}</span></button></li>`;
   }
   tokensHtml(now) {
@@ -4718,11 +5050,12 @@ var App = class {
     const { trades, positions, misses } = e.trader.state;
     const bought = trades.length + positions.filter((p) => p.openedAt !== null).length;
     const rows = [
-      { name: "Vus", n: sum2(o.excluded) + sum2(o.killedAtCreation) + sum2(o.killedOnFlow) + sum2(o.blind) + o.passed, css: "tout" },
+      { name: "Vus", n: sum2(o.excluded) + sum2(o.killedAtCreation) + sum2(o.killedOnFlow) + sum2(o.blind) + o.passed + o.quiet + o.ignored, css: "tout" },
+      ...o.ignored ? [{ name: "Non suivis", n: o.ignored, css: "" }] : [],
       { name: "Exclus", n: sum2(o.excluded), css: "" },
       { name: "Refusés", n: sum2(o.killedAtCreation) + sum2(o.killedOnFlow), css: "" },
       { name: "Illisibles", n: sum2(o.blind), css: "" },
-      { name: "Sans signal", n: Math.max(0, o.passed - bought - misses.length), css: "" },
+      { name: "Sans signal", n: Math.max(0, o.passed + o.quiet - bought - misses.length), css: "" },
       { name: "Achats ratés", n: misses.length, css: "" },
       { name: "Achetés", n: bought, css: "on" }
     ];
@@ -4735,7 +5068,7 @@ var App = class {
     });
     return `<section class="o1"><h2>${many(bought, "token acheté", "tokens achetés")} sur ${num(rows[0].n)} vus</h2>
         <ul class="entonnoir">${rows.map((r) => `<li class="${r.css}">${r.name}<span class="n"><i style="width:${(r.n / max * 78).toFixed(1)}%"></i>${num(r.n)}</span></li>`).join("")}</ul>
-        <p class="note">Premières raisons de rejet : ${reasons.map(([k, n]) => `${esc(k)} (${num(n)})`).join(", ") || "aucune"}.</p></section>
+        <p class="note">Premières raisons de rejet : ${reasons.map(([k, n]) => `${esc(k)} (${num(n)})`).join(", ") || "aucune"}.${o.ignored ? " Non suivis : laissés de côté au hasard, pour économiser tes crédits Helius." : ""}</p></section>
       <section class="o2"><div class="filtres" role="group" aria-label="Filtrer">${filters.map(([id, name]) => `<button type="button" data-do="filtre" data-id="${id}" aria-pressed="${this.filter === id}">${name}</button>`).join("")}</div>
         <input class="champ" id="chercher" type="search" placeholder="Nom, symbole ou adresse" aria-label="Chercher un token" value="${esc(this.search)}" autocomplete="off">
         ${list2.length ? `<ul class="liste">${list2.slice(0, 60).map((c) => this.row(c, now)).join("")}</ul>` : `<p class="libre">Aucun token ne correspond. ${this.filter !== "tous" ? "Essaie le filtre « Tous »." : "Les nouveaux arrivent en quelques secondes."}</p>`}
@@ -4757,7 +5090,7 @@ var App = class {
     const list2 = [...trades].reverse().slice(0, 40);
     morph($("c-journal"), `<div class="col"><section class="verdict o1"><h2>${title}</h2><p>${j.text}</p><div class="jalon" role="img" aria-label="${s.count} trades sur ${goal}"><i style="width:${Math.min(100, s.count / goal * 100).toFixed(1)}%"></i></div></section>
       <section class="o3"><dl class="chiffres">
-        <div><dt>Trades gagnants</dt><dd>${s.count ? pct3(s.wins / s.count * 100) : "–"}<small>${num(s.wins)} sur ${num(s.count)}</small></dd></div>
+        <div><dt>Trades gagnants</dt><dd>${s.count ? pct4(s.wins / s.count * 100) : "–"}<small>${num(s.wins)} sur ${num(s.count)}</small></dd></div>
         <div><dt>Moyenne par trade</dt><dd>${s.count ? ssol(s.mean) : "–"}<small>${s.margin === null ? "marge d'erreur après 10 trades" : `à ${num(s.margin, 4)} près`}</small></dd></div>
         <div><dt>Sans les 5 meilleurs</dt><dd>${s.count ? ssol(s.withoutBest5, 3) : "–"}<small>un gain doit survivre à ce test</small></dd></div>
         <div><dt>Frais payés</dt><dd>${sol2(s.fees, 3)}<small>pump.fun et transactions</small></dd></div>
@@ -4802,13 +5135,13 @@ var App = class {
     const slider = (id, name, v, min, max, step, text) => `<div class="reglage"><label for="s-${id}">${name}</label><output class="n">${text}</output><input id="s-${id}" data-regle="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${v}" aria-valuetext="${text}"></div>`;
     const same = fingerprint({ ...this.draft, id: "" }) === fingerprint({ ...this.settings.rules, id: "" });
     morph($("c-labo"), `<section class="plein"><h2>Et avec d'autres règles ?</h2><p class="note">Le labo rejoue ${num(usable.length)} tokens enregistrés, avec les mêmes frais, le même délai et les mêmes échecs que le direct, mais sans l'arrêt du jour. ${this.settings.mode === "demo" ? "Ici, ces tokens sont inventés." : ""}</p></section>
-      <div class="col"><section class="duel o1">${rows.map(({ id, name, r }) => `<div style="--c:var(--${id})"><h3><i style="background:var(--c)"></i>${name} <small class="n">${r.all.count} trades, ${r.all.count ? pct3(r.all.wins / r.all.count * 100) : "–"} gagnants</small></h3>
+      <div class="col"><section class="duel o1">${rows.map(({ id, name, r }) => `<div style="--c:var(--${id})"><h3><i style="background:var(--c)"></i>${name} <small class="n">${r.all.count} trades, ${r.all.count ? pct4(r.all.wins / r.all.count * 100) : "–"} gagnants</small></h3>
           <ul class="barres" style="margin-top:8px"><li><span>Recherche</span>${bar(r.search.pnl, big, ssol(r.search.pnl, 3))}</li><li><span>Vérification</span>${bar(r.check.pnl, big, ssol(r.check.pnl, 3))}</li></ul></div>`).join("")}
         <p class="note">Recherche : les 70 % les plus anciens, pour choisir. Vérification : les 30 % les plus récents, pour savoir si le choix tient sur des tokens jamais vus.${twin ? ` Bouge un curseur pour comparer ton propre réglage.` : ""}</p></section>
       <section class="o3"><h2>Ton réglage</h2><div class="rang"><button class="bouton leger petit" type="button" data-do="jeu" data-id="B">Partir du Jeu B</button><button class="bouton leger petit" type="button" data-do="jeu" data-id="A">Partir du Jeu A</button></div>
-        <div>${slider("stop", "Vendre si le prix perd", x.stopPct, 5, 50, 1, pct3(x.stopPct))}
-        ${slider("moitie", "Vendre la moitié à", x.partialAtPct, 0, 200, 10, x.partialAtPct ? `+${pct3(x.partialAtPct)}` : "jamais")}
-        ${slider("reflexe", "Stop qui suit le plus haut", x.reflexPct, 0, 30, 1, x.reflexPct ? `−${pct3(x.reflexPct)}` : "sans")}
+        <div>${slider("stop", "Vendre si le prix perd", x.stopPct, 5, 50, 1, pct4(x.stopPct))}
+        ${slider("moitie", "Vendre la moitié à", x.partialAtPct, 0, 200, 10, x.partialAtPct ? `+${pct4(x.partialAtPct)}` : "jamais")}
+        ${slider("reflexe", "Stop qui suit le plus haut", x.reflexPct, 0, 30, 1, x.reflexPct ? `−${pct4(x.reflexPct)}` : "sans")}
         ${slider("duree", "Garder au maximum", x.maxHoldS, 0, 600, 30, x.maxHoldS ? lasting(x.maxHoldS * 1e3) : "sans limite")}
         ${slider("score", "Score minimal pour acheter", this.draft.entry.minScore, 40, 90, 1, `${this.draft.entry.minScore} sur 100`)}</div>
         <p class="note">${this.settings.trials < 2 ? "Attention au hasard : en essayant beaucoup de réglages, l'un d'eux paraîtra toujours bon." : `${num(this.settings.trials)} réglages essayés. Plus tu en essaies, plus le meilleur doit sa place au hasard : seule la vérification compte.`}</p>
@@ -4831,15 +5164,20 @@ var App = class {
     const s = statsOf(e.trader.state.trades, e.trader.state.start, e.trader.state.misses);
     const needed = desk.outcomes.needed;
     const blind = (desk.outcomes.blindRate ?? 1) * 100;
-    const up = desk.uptime.ratio(now) * 100;
+    const started = s.count + s.dropped;
+    const lost = started ? s.dropped / started * 100 : 0;
+    const { hours: planned } = this.settings;
+    const ceiling = Math.floor(1e6 / 30 / planned);
+    const { free, mended } = desk.feed.facts;
+    const born = desk.outcomes.followed + desk.outcomes.state.ignored;
     const perHour = desk.credits.perActiveHour(desk.uptime.state.activeMs);
     const { ok, mismatch } = desk.feed.checks;
     const first = [
-      crit("Tokens lus en entier", num(needed), "au moins 200", needed / 200, needed >= 200),
-      crit("Tokens illisibles", needed ? pct3(blind, 1) : "–", `moins de ${pct3(10)}`, needed ? 1 - blind / 100 : 0, needed > 0 && blind < 10),
+      crit("Tokens actifs vérifiés", num(needed), "au moins 200", needed / 200, needed >= 200),
+      crit("Tokens illisibles", needed ? pct4(blind, 1) : "–", `moins de ${pct4(10)}`, needed ? 1 - blind / 100 : 0, needed > 0 && blind < 10),
       crit("Trades recoupés sans écart", mismatch ? many(mismatch, "écart") : num(ok), "au moins 20", ok / 20, ok >= 20 && mismatch === 0),
-      crit("Temps de marche", pct3(up), `plus de ${pct3(90)}`, up / 100, up > 90),
-      crit("Crédits Helius par heure", num(perHour), "moins de 1 389", perHour ? Math.min(1, 1389 / perHour) : 0, perHour > 0 && perHour < 1389)
+      crit("Trades écartés, app en pause", started ? pct4(lost) : "–", `moins de ${pct4(10)}`, started ? 1 - lost / 100 : 0, started > 0 && lost < 10),
+      crit("Crédits Helius par heure", num(perHour), `moins de ${num(ceiling)}`, perHour ? Math.min(1, ceiling / perHour) : 0, perHour > 0 && perHour < ceiling)
     ];
     const solid = first.every((c) => c.ok);
     const hours = desk.uptime.state.activeMs / 36e5;
@@ -4855,7 +5193,8 @@ var App = class {
     return `<div class="col"><section class="o1"><h2>${solid ? "Les données sont fiables" : "Les données ne sont pas encore fiables"}</h2><p class="note">Cinq étapes avant de croire à un résultat. Une étape ne compte que si la précédente est validée.${this.settings.mode === "demo" ? " En démonstration, ces chiffres sont inventés." : ""}</p>
         <ol class="etapes">${steps.map((x, i) => `<li class="${i < here ? "fait" : i === here ? "ici" : ""}"><span class="rond">${i + 1}</span><h3>${x.name}</h3><ul class="criteres">${x.html}</ul></li>`).join("")}</ol></section></div>
       <div class="col"><section class="o2"><h2>Connexion</h2><div>${desk.sockets().map((k) => `<p class="lien"><b class="${k.open ? "ok" : ""}"><i></i>${k.name === "pumpportal" ? "PumpPortal" : k.name === "helius" ? "Helius" : "Solana"} ${k.open ? "connecté" : "coupé"}</b><span>${many(k.messages, "message")}, ${many(k.cuts.length, "coupure")}${k.cuts.length ? `. Dernière à ${clock(k.cuts[k.cuts.length - 1].at)} : code ${k.cuts[k.cuts.length - 1].code ?? "aucun"}, ${esc(k.cuts[k.cuts.length - 1].reason)}` : ""}</span></p>`).join("")}
-        <p class="lien"><b class="${desk.rpc.throttled ? "" : "ok"}"><i></i>${many(desk.rpc.counts.ok, "lecture réussie", "lectures réussies")}</b><span>${desk.rpc.throttled ? `${desk.rpc.throttled} refus pour excès de vitesse` : "Aucun refus pour excès de vitesse"}. ${many(desk.feed.sources.logs, "transaction lue", "transactions lues")} gratuitement, ${num(desk.feed.sources.rpc)} avec des crédits.</span></p></div></section>
+        <p class="lien"><b class="${desk.rpc.throttled ? "" : "ok"}"><i></i>${many(desk.rpc.counts.ok, "lecture réussie", "lectures réussies")}</b><span>${desk.rpc.throttled ? `${desk.rpc.throttled} refus pour excès de vitesse` : "Aucun refus pour excès de vitesse"}. ${many(desk.feed.sources.logs, "transaction lue", "transactions lues")} gratuitement, ${num(desk.feed.sources.rpc)} avec des crédits.</span></p>
+        <p class="lien"><b class="ok"><i></i>${born ? `${pct4(desk.outcomes.followed / born * 100)} des nouveaux tokens suivis` : "Suivi des nouveaux tokens"}</b><span>Tirés au hasard, pour tenir ${planned} h par jour avec les crédits gratuits d'Helius. ${many(free, "vérification gratuite", "vérifications gratuites")}, ${num(mended)} avec des crédits.</span></p></div></section>
       ${this.toolsHtml()}</div>`;
   }
   /** Contrôles à la demande : la preuve n'a besoin que de la clé, le diagnostic d'une mesure en cours. En tête de page dès qu'il y a un résultat. */
@@ -4890,7 +5229,7 @@ var App = class {
     const stop = this.engine.rules.exit.stopPct;
     this.chart("fiche-prix")?.set({
       series: [{ name: "depuis le premier trade", color: "jeuA", points: line2 }],
-      ...entry ? { refs: [{ y: rel(entry), label: "achat" }, { y: rel(entry * (1 - stop / 100)), label: `stop −${pct3(stop)}` }] } : {},
+      ...entry ? { refs: [{ y: rel(entry), label: "achat" }, { y: rel(entry * (1 - stop / 100)), label: `stop −${pct4(stop)}` }] } : {},
       marks,
       x: (v) => lasting(v * 1e3),
       y: (v) => `${signed2(v)} %`,
@@ -4932,7 +5271,7 @@ var App = class {
     const stake = p?.stake ?? c.trade?.stake ?? 1;
     const line2 = gain !== null ? `<p class="gros n" style="font-size:46px">${arrow(gain)}${spct(gain / stake * 100)}</p><p>${ssol(gain)} ${p ? "si on vendait maintenant" : `net de frais. ${SOLD[c.trade.reason]}.`}</p>` : `<p>${c.outcome ? `<span class="puce">${NAMES2[c.outcome]}</span> ${esc(c.reason)}` : "En cours d'observation"}</p>`;
     const s = c.snapshot;
-    const limit = (name, v, max) => `<li class="controle ${v > max ? "trop" : ""}"><span>${name}</span><b class="n">${pct3(v, 1)} sur ${pct3(max)} permis</b><div class="jalon"><i style="width:${Math.min(100, v / max * 100).toFixed(1)}%"></i></div></li>`;
+    const limit = (name, v, max) => `<li class="controle ${v > max ? "trop" : ""}"><span>${name}</span><b class="n">${pct4(v, 1)} sur ${pct4(max)} permis</b><div class="jalon"><i style="width:${Math.min(100, v / max * 100).toFixed(1)}%"></i></div></li>`;
     const last = [...c.ticks].reverse().slice(0, 14);
     return `${head(c.symbol)}<section><p><b>${esc(c.name)}</b>, créé ${ago(c.bornAt, now)}</p>${line2}
         ${p && p.openedAt !== null ? `<div class="rang"><button class="bouton fort" type="button" data-do="vendre" data-id="${esc(c.mint)}"${p.order?.kind === "vente" ? " disabled" : ""}>Vendre maintenant (fictif)</button></div>` : ""}</section>
@@ -4954,27 +5293,29 @@ var App = class {
         <input class="champ" id="cle" type="password" placeholder="Clé Helius" autocomplete="off" autocapitalize="off" spellcheck="false">
         <div class="rang"><button class="bouton petit" type="button" data-do="tester">${this.rpcUrl ? "Tester la connexion" : "Enregistrer et tester"}</button>${this.rpcUrl ? `<button class="bouton leger petit" type="button" data-do="oublier">Oublier la clé</button>` : ""}</div>
         <p class="note" role="status">${esc(this.keyNote) || (this.rpcUrl ? "Une clé est enregistrée sur cet appareil. Elle n'apparaît nulle part." : "Elle reste dans ce navigateur, sur cet appareil. Ne l'envoie à personne.")}</p></section>
+      <section><h3>Heures de mesure par jour</h3><div class="filtres" role="group" aria-label="Heures de mesure par jour">${[3, 8, 24].map((h) => `<button type="button" data-do="rythme" data-id="${h}" aria-pressed="${this.settings.hours === h}">${h} h</button>`).join("")}</div>
+        <p class="note">Helius offre un million de crédits par mois. L'app les répartit sur ces heures : moins il y en a, plus elle suit de tokens à la fois. Compte jusqu'à ${num(Math.round(creditsPerHour(this.settings.hours) / 200) * 10)} Mo par heure, donc reste en Wi-Fi.</p></section>
       <section><h3>Mesure</h3>${running ? `<p>En cours depuis ${lasting(Date.now() - this.engine.startedAt)}.</p><div class="rang"><button class="bouton fort" type="button" data-do="arreter">Arrêter la mesure</button></div>` : `${this.settings.proof ? "" : `<p>Vérifie d'abord les données sur 10 vrais tokens. La mesure vient ensuite.</p>`}<div class="rang">${this.settings.proof ? "" : `<button class="bouton fort" type="button" data-do="preuve"${this.rpcUrl && !this.tool.busy ? "" : " disabled"}>Lancer la preuve</button>`}<button class="bouton ${this.settings.proof ? "fort" : "leger"}" type="button" data-do="demarrer"${this.rpcUrl ? "" : " disabled"}>Démarrer une nouvelle mesure</button></div><p class="note">Une mesure repart de 1 SOL fictif.${this.engine ? " La mesure précédente est remplacée : copie d'abord son rapport si tu veux le garder." : ""}</p>`}</section>` : ""}
       <section><h3>Règles utilisées : ${esc(rules.label)}</h3><dl class="regles">${[
       ["Score pour acheter", `${rules.entry.minScore} sur 100 au moins`],
-      ["Mise", `${pct3(rules.stakePct)} du solde`],
+      ["Mise", `${pct4(rules.stakePct)} du solde`],
       ["Positions en même temps", `${rules.maxPositions} au plus`],
-      ["Stop", `−${pct3(x.stopPct)}`],
-      ["Stop qui suit le plus haut", x.reflexPct ? `−${pct3(x.reflexPct)}` : "sans"],
-      ["Vente de la moitié", x.partialAtPct ? `à +${pct3(x.partialAtPct)}` : "jamais"],
+      ["Stop", `−${pct4(x.stopPct)}`],
+      ["Stop qui suit le plus haut", x.reflexPct ? `−${pct4(x.reflexPct)}` : "sans"],
+      ["Vente de la moitié", x.partialAtPct ? `à +${pct4(x.partialAtPct)}` : "jamais"],
       ["Vente au plus tard", x.maxHoldS ? `après ${lasting(x.maxHoldS * 1e3)}` : "sans limite"],
-      ["Arrêt du jour", `−${pct3(rules.dailyStopPct)}`],
-      ["Frais simulés", `${pct3(rules.costs.feePct, 2)} par sens`],
+      ["Arrêt du jour", `−${pct4(rules.dailyStopPct)}`],
+      ["Frais simulés", `${pct4(rules.costs.feePct, 2)} par sens`],
       ["Coût d'une transaction", sol2(rules.costs.prioritySol, 3)],
       ["Délai d'exécution", `${num(rules.costs.delayMs / 1e3, 1)} s`],
-      ["Transactions ratées", pct3(rules.costs.failPct)]
+      ["Transactions ratées", pct4(rules.costs.failPct)]
     ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
         <div class="rang"><a class="bouton leger petit" href="#labo" data-do="fermer">Comparer d'autres règles</a></div></section>
       <section><h3>Appareil</h3><div class="bascule"><label for="allume">Garder l'écran allumé pendant une mesure</label><input id="allume" type="checkbox" role="switch" ${awake ? "checked" : ""}></div>
         <p class="note">${this.store.durable ? `${many(this.recordings.length, "token")} ${mode === "demo" ? "inventés" : "en mémoire"} pour le labo.` : "Ce navigateur refuse la mémoire : tout sera oublié à la fermeture."}</p>
         <div class="rang"><button class="bouton leger petit" type="button" data-do="effacer">${this.confirmErase ? "Confirmer : tout effacer" : "Tout effacer"}</button></div>
         ${this.confirmErase ? `<p class="note">Efface la clé, la mesure et les tokens enregistrés sur cet appareil. Impossible à annuler.</p>` : ""}</section>
-      <p class="note">Version ${"1.1"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
+      <p class="note">Version ${"1.2"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
   }
   // ---------------------------------------------------------------- textes à copier
   report() {
@@ -4983,7 +5324,7 @@ var App = class {
     const s = e.trader.state;
     const all = statsOf(s.trades, s.start, s.misses);
     return [
-      `RAPPORT pumpfun-desk ${"1.1"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
+      `RAPPORT pumpfun-desk ${"1.2"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
       `Début ${new Date(e.startedAt).toISOString()}, rapport ${(/* @__PURE__ */ new Date()).toISOString()}`,
       `Règles ${fingerprint(e.rules)}`,
       `Solde ${num(e.trader.equity(), 6)} SOL pour ${num(s.start, 3)} au départ, ${s.positions.length} position(s) ouverte(s)`,
@@ -4992,6 +5333,7 @@ var App = class {
       `Sorties : ${all.reasons.map((r) => `${r.reason} ${r.count} (${signed2(r.pnl, 4)})`).join(", ") || "aucune"}`,
       `Jugement : ${judge(all).text}`,
       `Tokens enregistrés pour le labo : ${this.recordings.length}`,
+      `Rythme : ${this.settings.hours} h par jour, ${creditsPerHour(this.settings.hours)} crédits par heure visés, part suivie en ce moment ${pct4(e.share * 100)}`,
       e.desk.report()
     ].join("\n");
   }
