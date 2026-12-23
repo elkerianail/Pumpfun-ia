@@ -31,8 +31,7 @@ await f.waitForSelector("#solde .gros");
 console.log("démo ouverte dans le cadre :", await text("#solde .gros"));
 
 // Vrai marché : expliqué, sans demander la clé pour rien.
-await f.click(".avis [data-do=reglages]");
-await f.click('#fiche [data-do="reel"]');
+await f.click(".avis [data-do=passer]");
 await page.waitForTimeout(300);
 assert.match(await text("#fiche"), /Claude bloque toute connexion/);
 assert.equal(await f.$("#cle"), null);

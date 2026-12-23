@@ -19,7 +19,7 @@ mkdirSync("captures", { recursive: true });
 const cert = mkdtempSync(`${tmpdir()}/desk-`);
 execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", `${cert}/k.pem`, "-out", `${cert}/c.pem`, "-days", "2", "-subj", "/CN=localhost"], { stdio: "ignore" });
 
-const market = new DemoMarket({ random: seeded(9), perMinute: 14 });
+const market = new DemoMarket({ random: seeded(9), perMinute: 14, headStartS: 600 });
 market.start();
 let refuse = 0; // nombre de réponses 429 à donner
 let calls = 0;
@@ -100,7 +100,7 @@ await page.click('[data-do="reel"]');
 await page.waitForSelector("#cle");
 await page.fill("#cle", "bonjour");
 await page.click('[data-do="tester"]');
-await until("message d'adresse fausse", async () => /https:\/\//.test(await text('#fiche [role="status"]')), 3000);
+await until("message d'adresse fausse", async () => /pas une clé Helius/.test(await text('#fiche [role="status"]')), 3000);
 await page.fill("#cle", rpc.replace(SECRET, "fausse"));
 await page.click('[data-do="tester"]');
 await until("clé fausse refusée", async () => /Échec.*401/.test(await text('#fiche [role="status"]')), 8000);
@@ -112,8 +112,20 @@ console.log("  ", await text('#fiche [role="status"]'));
 await noSecret("réglages");
 await page.screenshot({ path: "captures/reel-reglages.png" });
 
+step("la preuve d'abord, sans mesure");
+await page.click('#fiche [data-do="preuve"]');
+assert.equal(await page.evaluate(() => (document.getElementById("feuille") as HTMLDialogElement).open), false);
+assert.equal(await page.evaluate(() => location.hash), "#fiabilite");
+await until("première preuve finie", async () => (await page.$('[data-do="copier"]')) !== null, 280_000);
+console.log("  ", (await text("#c-fiabilite pre")).slice(0, 200));
+assert.match(await text("#c-fiabilite pre"), /^PREUVE RÉUSSIE/);
+await page.screenshot({ path: "captures/preuve.png" });
+await noSecret("preuve");
+await go("direct");
+assert.match(await text("#c-direct h2"), /Prêt à mesurer/);
+
 step("mesure : 95 secondes, avec une coupure et des refus 429");
-await page.click('#fiche [data-do="demarrer"]');
+await page.click('#c-direct [data-do="demarrer"]');
 await until("en direct", async () => (await text("#etat")) === "En direct", 10_000);
 await page.waitForTimeout(40_000);
 market.cut();
@@ -157,7 +169,8 @@ await noSecret("après rechargement");
 
 step("preuve et copie");
 await go("fiabilite");
-await page.click('[data-do="preuve"]');
+await page.click('#c-fiabilite [data-do="preuve"]');
+await until("preuve en cours", async () => (await page.$('[data-do="copier"]')) === null, 3000);
 await until("preuve finie", async () => (await page.$('[data-do="copier"]')) !== null, 280_000);
 const proof = await text("#c-fiabilite pre");
 console.log("  ", proof.slice(0, 900));

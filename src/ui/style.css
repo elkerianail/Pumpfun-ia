@@ -35,7 +35,7 @@ svg{display:block}svg.fl{display:inline-block}#roue svg,#onglets svg{width:25px;
 
 .vue{animation:entre .18s ease-out}@keyframes entre{from{opacity:.4}}
 .page{padding:22px var(--marge) 34px;display:grid;gap:32px;max-width:1240px;margin:0 auto}
-.page section{display:grid;gap:14px;align-content:start}.col{display:contents}.o1{order:1}.o2{order:2}.o3{order:3}.o4{order:4}.o9{order:9}
+.page section{display:grid;gap:14px;align-content:start}.col{display:contents}.o0{order:0}.o1{order:1}.o2{order:2}.o3{order:3}.o4{order:4}.o9{order:9}
 .ciel{background:var(--ciel)}
 #solde{padding:4px var(--marge) 0;display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:0 20px;max-width:1240px;margin:0 auto}
 #solde .gros{font-size:clamp(64px,22vw,112px);font-weight:900;line-height:.86;padding-bottom:.13em}#solde .gros small{font:600 17px var(--texte);color:inherit;margin-left:8px}

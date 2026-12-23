@@ -26,6 +26,8 @@ interface Settings {
   awake: boolean;
   /** Nombre de réglages essayés au labo sur les données actuelles. */
   trials: number;
+  /** Dernière preuve sur de vrais trades : réussie, échouée, ou jamais lancée. */
+  proof?: boolean;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -129,6 +131,14 @@ class App {
     void this.awake();
   }
 
+  private goReal(): void {
+    if (this.settings.mode === "reel") return;
+    this.shutdown();
+    this.settings.mode = "reel";
+    void this.save();
+    void this.resume().then(() => this.paint(true));
+  }
+
   /** Vrai marché au chargement : une mesure interrompue par le téléphone reprend toute seule. */
   private async resume(): Promise<void> {
     this.recordings = await this.store.recordings().catch(() => []);
@@ -214,11 +224,10 @@ class App {
         this.startDemo();
         void this.save();
       },
-      reel: () => {
-        this.shutdown();
-        this.settings.mode = "reel";
-        void this.save();
-        void this.resume().then(() => this.paint(true));
+      reel: () => this.goReal(),
+      passer: () => {
+        this.goReal();
+        this.open({ kind: "reglages" });
       },
       demarrer: () => this.startMeasure(),
       arreter: () => this.stopMeasure(),
@@ -303,12 +312,14 @@ class App {
   // ---------------------------------------------------------------- actions sur le vrai marché
 
   private async testKey(): Promise<void> {
-    const typed = $<HTMLInputElement>("cle")?.value.trim();
-    if (typed) {
-      if (!/^https:\/\/\S+$/.test(typed)) {
-        this.keyNote = "Il faut l'adresse complète, qui commence par https://";
+    const pasted = $<HTMLInputElement>("cle")?.value.trim();
+    if (pasted) {
+      const typed = rpcFrom(pasted);
+      if (!typed) {
+        this.keyNote = "Ce n'est pas une clé Helius. Colle la clé, ou l'adresse complète qui commence par https://";
         return this.paint(true);
       }
+      this.settings.proof = undefined;
       this.rpcUrl = typed;
       $<HTMLInputElement>("cle").value = "";
       await this.store.set("rpc", typed).catch(() => undefined);
@@ -317,11 +328,14 @@ class App {
     this.keyNote = "Essai en cours…";
     this.paint(true);
     const r = await new RpcQueue({ url: this.rpcUrl, maxAttempts: 1 }).call<number>("getSlot");
+    const denied = r.ok ? null : describe(r).match(/\b40[13]\b/);
     this.keyNote = r.ok
       ? `Connexion réussie, Solana répond en ${r.ms}\u00a0ms.`
       : r.kind === "network"
         ? "Échec : Solana est injoignable depuis cette page. Vérifie l'adresse et la connexion internet."
-        : `Échec : ${describe(r)}.`;
+        : denied
+          ? `Échec : Helius refuse cette clé (erreur ${denied[0]}). Recopie-la en entier.`
+          : `Échec : ${describe(r)}.`;
     this.paint(true);
   }
 
@@ -360,20 +374,26 @@ class App {
       if (name === "Preuve sur de vrais trades" || !this.engine) return this.open({ kind: "reglages" });
     }
     const long = name === "Diagnostic";
+    $<HTMLDialogElement>("feuille").close();
     this.tool = { name, text: long ? "En cours, 2 minutes. Garde cet écran ouvert." : "Recherche de tokens récents… Compte 2 à 5 minutes, écran ouvert.", busy: true };
-    this.paint(true);
+    location.hash = "fiabilite";
+    this.route();
     void this.awake();
     let text: string;
     try {
-      text = long
-        ? await this.engine!.desk.diagnostic()
-        : (await prove(this.rpcUrl, {
-            ...(this.engine?.running ? { rpc: this.engine.desk.rpc } : {}),
-            onProgress: (done, wanted) => {
-              this.tool.text = `${many(done, "token vérifié", "tokens vérifiés")} sur ${wanted}…`;
-              this.paint(true);
-            },
-          })).text;
+      if (long) text = await this.engine!.desk.diagnostic();
+      else {
+        const r = await prove(this.rpcUrl, {
+          ...(this.engine?.running ? { rpc: this.engine.desk.rpc } : {}),
+          onProgress: (done, wanted) => {
+            this.tool.text = `${many(done, "token vérifié", "tokens vérifiés")} sur ${wanted}…`;
+            this.paint(true);
+          },
+        });
+        text = r.text;
+        this.settings.proof = r.ok;
+        void this.save();
+      }
     } catch (error) {
       text = `Arrêté par une erreur : ${error instanceof Error ? error.message : String(error)}`;
     }
@@ -461,7 +481,7 @@ class App {
     const e = this.engine;
     const demo = this.settings.mode === "demo";
     const intro = demo
-      ? `<p class="avis plein"><span><b>Démo.</b> Tout est inventé.</span><button type="button" data-do="reglages">Vrai marché</button></p>`
+      ? `<p class="avis plein"><span><b>Démo.</b> Tout est inventé.</span><button type="button" data-do="passer">Vrai marché</button></p>`
       : !e?.running
         ? this.welcome()
         : this.trouble(e, now);
@@ -507,6 +527,15 @@ class App {
     const card = (title: string, text: string, action: string) => `<section class="verdict plein"><h2>${title}</h2><p>${text}</p><div class="rang">${action}</div></section>`;
     if (caged) return card("Ici, pas de vrai marché", CAGE, `<button class="bouton" type="button" data-do="demo">Revenir à la démonstration</button>`);
     if (!this.rpcUrl) return card("Il manque ta clé Helius", "Elle permet de lire les vrais tokens pump.fun. Elle reste dans ce navigateur, sur cet appareil.", `<button class="bouton fort" type="button" data-do="reglages">Entrer ma clé</button>`);
+    if (!this.settings.proof) {
+      return card(
+        this.settings.proof === false ? "La preuve a échoué" : "D'abord, vérifie les données",
+        this.settings.proof === false
+          ? "Certains trades sont mal lus : une mesure ne vaudrait rien. Copie le texte de la preuve et envoie-le à Claude, ou relance-la."
+          : "L'app relit 10 vrais tokens pump.fun en entier et contrôle chaque trade. Compte 2 à 5 minutes, écran ouvert.",
+        `<button class="bouton fort" type="button" data-do="preuve"${this.tool.busy ? " disabled" : ""}>Lancer la preuve</button><button class="bouton leger" type="button" data-do="demarrer">Démarrer la mesure</button>`,
+      );
+    }
     return card("Prêt à mesurer", "L'app achète et vend avec 1 SOL fictif sur les vrais tokens pump.fun. Garde cette page ouverte et l'appareil branché : si l'écran se verrouille, la mesure se met en pause.", `<button class="bouton fort" type="button" data-do="demarrer">Démarrer la mesure</button>`);
   }
 
@@ -659,7 +688,7 @@ class App {
 
   private trustHtml(now: number): string {
     const e = this.engine;
-    if (!e) return EMPTY;
+    if (!e) return this.toolsHtml();
     const { desk } = e;
     const s = statsOf(e.trader.state.trades, e.trader.state.start, e.trader.state.misses);
     const needed = desk.outcomes.needed;
@@ -689,9 +718,19 @@ class App {
         <ol class="etapes">${steps.map((x, i) => `<li class="${i < here ? "fait" : i === here ? "ici" : ""}"><span class="rond">${i + 1}</span><h3>${x.name}</h3><ul class="criteres">${x.html}</ul></li>`).join("")}</ol></section></div>
       <div class="col"><section class="o2"><h2>Connexion</h2><div>${desk.sockets().map((k) => `<p class="lien"><b class="${k.open ? "ok" : ""}"><i></i>${k.name === "pumpportal" ? "PumpPortal" : k.name === "helius" ? "Helius" : "Solana"} ${k.open ? "connecté" : "coupé"}</b><span>${many(k.messages, "message")}, ${many(k.cuts.length, "coupure")}${k.cuts.length ? `. Dernière à ${clock(k.cuts[k.cuts.length - 1]!.at)} : code ${k.cuts[k.cuts.length - 1]!.code ?? "aucun"}, ${esc(k.cuts[k.cuts.length - 1]!.reason)}` : ""}</span></p>`).join("")}
         <p class="lien"><b class="${desk.rpc.throttled ? "" : "ok"}"><i></i>${many(desk.rpc.counts.ok, "lecture réussie", "lectures réussies")}</b><span>${desk.rpc.throttled ? `${desk.rpc.throttled} refus pour excès de vitesse` : "Aucun refus pour excès de vitesse"}. ${many(desk.feed.sources.logs, "transaction lue", "transactions lues")} gratuitement, ${num(desk.feed.sources.rpc)} avec des crédits.</span></p></div></section>
-      <section class="o3"><h2>Vérifier par toi-même</h2><p class="note">La preuve relit 10 vrais tokens en entier et compare chaque trade aux soldes de la blockchain. Le diagnostic observe la connexion pendant 2 minutes. Aucun des deux textes ne contient ta clé.</p>
-        <div class="rang"><button class="bouton" type="button" data-do="preuve"${this.tool.busy ? " disabled" : ""}>Lancer la preuve</button><button class="bouton leger" type="button" data-do="diagnostic"${this.tool.busy ? " disabled" : ""}>Lancer le diagnostic</button></div>
-        ${this.tool.name ? `<h3>${esc(this.tool.name)}</h3><pre>${esc(this.tool.text)}</pre>${this.tool.busy ? "" : `<div class="rang"><button class="bouton petit leger" type="button" data-do="copier">Copier ce texte</button></div>`}` : ""}</section></div>`;
+      ${this.toolsHtml()}</div>`;
+  }
+
+  /** Contrôles à la demande : la preuve n'a besoin que de la clé, le diagnostic d'une mesure en cours. En tête de page dès qu'il y a un résultat. */
+  private toolsHtml(): string {
+    const { busy, name, text } = this.tool;
+    const off = busy ? " disabled" : "";
+    const result = name
+      ? `<h3>${esc(name)}</h3><pre>${esc(text)}</pre>${busy ? "" : `<div class="rang"><button class="bouton" type="button" data-do="copier">Copier ce texte</button></div><p class="note">Il ne contient pas ta clé : tu peux l'envoyer à Claude pour le faire vérifier.</p>`}`
+      : "";
+    return `<section class="o${name ? 0 : 3}"><h2>Vérifier par toi-même</h2>${result}
+        <p class="note">La preuve relit 10 vrais tokens en entier et compare chaque trade aux soldes de la blockchain.${this.engine ? " Le diagnostic observe la connexion pendant 2 minutes." : ""}</p>
+        <div class="rang"><button class="bouton${name ? " leger" : ""}" type="button" data-do="preuve"${off}>${name && !busy ? "Relancer" : "Lancer"} la preuve</button>${this.engine ? `<button class="bouton leger" type="button" data-do="diagnostic"${off}>Lancer le diagnostic</button>` : ""}</div></section>`;
   }
 
   // ---------------------------------------------------------------- fiches
@@ -764,11 +803,11 @@ class App {
       <section><h3>Marché</h3><div class="filtres" role="group" aria-label="Marché"><button type="button" data-do="demo" aria-pressed="${mode === "demo"}">Démonstration</button><button type="button" data-do="reel" aria-pressed="${mode === "reel"}">Vrai marché</button></div>
         <p class="note">${mode === "demo" ? "Marché inventé, pour découvrir l'app. Rien n'est enregistré." : caged ? CAGE : "Vrais tokens pump.fun, toujours en argent fictif."}</p></section>
       ${mode === "reel" && !caged ? `<section><h3>Clé Helius</h3>
-        <label for="cle">${this.rpcUrl ? "Remplacer l'adresse enregistrée" : "Adresse RPC complète"}</label>
-        <input class="champ" id="cle" type="password" placeholder="https://mainnet.helius-rpc.com/?api-key=…" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <label for="cle">${this.rpcUrl ? "Remplacer la clé enregistrée" : "Colle ici ta clé, ou l'adresse RPC complète"}</label>
+        <input class="champ" id="cle" type="password" placeholder="Clé Helius" autocomplete="off" autocapitalize="off" spellcheck="false">
         <div class="rang"><button class="bouton petit" type="button" data-do="tester">${this.rpcUrl ? "Tester la connexion" : "Enregistrer et tester"}</button>${this.rpcUrl ? `<button class="bouton leger petit" type="button" data-do="oublier">Oublier la clé</button>` : ""}</div>
         <p class="note" role="status">${esc(this.keyNote) || (this.rpcUrl ? "Une clé est enregistrée sur cet appareil. Elle n'apparaît nulle part." : "Elle reste dans ce navigateur, sur cet appareil. Ne l'envoie à personne.")}</p></section>
-      <section><h3>Mesure</h3>${running ? `<p>En cours depuis ${lasting(Date.now() - this.engine!.startedAt)}.</p><div class="rang"><button class="bouton fort" type="button" data-do="arreter">Arrêter la mesure</button></div>` : `<div class="rang"><button class="bouton fort" type="button" data-do="demarrer"${this.rpcUrl ? "" : " disabled"}>Démarrer une nouvelle mesure</button></div><p class="note">Repart de 1 SOL fictif.${this.engine ? " La mesure précédente est remplacée : copie d'abord son rapport si tu veux le garder." : ""}</p>`}</section>` : ""}
+      <section><h3>Mesure</h3>${running ? `<p>En cours depuis ${lasting(Date.now() - this.engine!.startedAt)}.</p><div class="rang"><button class="bouton fort" type="button" data-do="arreter">Arrêter la mesure</button></div>` : `${this.settings.proof ? "" : `<p>Vérifie d'abord les données sur 10 vrais tokens. La mesure vient ensuite.</p>`}<div class="rang">${this.settings.proof ? "" : `<button class="bouton fort" type="button" data-do="preuve"${this.rpcUrl && !this.tool.busy ? "" : " disabled"}>Lancer la preuve</button>`}<button class="bouton ${this.settings.proof ? "fort" : "leger"}" type="button" data-do="demarrer"${this.rpcUrl ? "" : " disabled"}>Démarrer une nouvelle mesure</button></div><p class="note">Une mesure repart de 1 SOL fictif.${this.engine ? " La mesure précédente est remplacée : copie d'abord son rapport si tu veux le garder." : ""}</p>`}</section>` : ""}
       <section><h3>Règles utilisées : ${esc(rules.label)}</h3><dl class="regles">${[
           ["Score pour acheter", `${rules.entry.minScore} sur 100 au moins`],
           ["Mise", `${pct(rules.stakePct)} du solde`],
@@ -843,6 +882,13 @@ const AGENTS: { who: Agent; name: string; role: string; icon: string }[] = [
 
 const head = (title: string): string =>
   `<div class="entete"><h2 id="titre-feuille">${esc(title)}</h2><button type="button" data-do="fermer" aria-label="Fermer"><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3 3 15"/></svg></button></div>`;
+
+/** Clé seule, adresse HTTPS ou adresse WebSocket : on en fait l'adresse RPC. */
+function rpcFrom(text: string): string | null {
+  if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text)) return `https://mainnet.helius-rpc.com/?api-key=${text}`;
+  const url = text.replace(/^wss:/, "https:");
+  return /^https:\/\/[^\s/]+\.?[^\s]*$/.test(url) ? url : null;
+}
 
 /** Copie immédiate, pour les cadres où l'API de copie moderne est interdite. */
 function copyNow(text: string): boolean {
