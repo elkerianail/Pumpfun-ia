@@ -1,0 +1,20 @@
+{
+  "name": "pumpfun-desk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "construire": "node outils/construire.mjs 1.0",
+    "types": "tsc -p .",
+    "test": "tsx --test tests/core.test.ts tests/engine.test.ts",
+    "test:navigateur": "tsx tests/gestes.mts && tsx tests/navigateur.mts"
+  },
+  "devDependencies": {
+    "@types/node": "*",
+    "esbuild": "*",
+    "playwright": "*",
+    "tsx": "*",
+    "typescript": "*",
+    "ws": "*"
+  }
+}

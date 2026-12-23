@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pumpfun desk</title>
+<meta name="claude:search" content="Simulateur de trading de memecoins pump.fun en argent fictif, aussi appelé paper trading. Une montagne russe animée montre chaque token qui monte la courbe de prix, sous un ciel bleu le jour et étoilé la nuit. On y suit les achats simulés, le journal des résultats, un labo pour comparer des règles et la fiabilité des données. La page s'ouvre sur un marché de démonstration inventé.">
+<!--SITE--><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pumpfun desk">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#8fd6ea">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#05262d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&family=Barlow+Condensed:wght@700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@700;800;900&display=swap">
+<style>
+/*STYLE*/
+</style>
+</head>
+<body>
+<a class="saut" href="#contenu">Aller au contenu</a>
+<header id="tete">
+  <h1>Pumpfun desk</h1>
+  <button id="etat" type="button" data-do="reglages"><i></i><span>Démarrage</span></button>
+  <button id="roue" type="button" data-do="reglages" aria-label="Réglages">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.4"/><circle cx="9" cy="17" r="2.4"/></svg>
+  </button>
+</header>
+<main id="contenu" tabindex="-1">
+  <section id="v-direct" class="vue">
+    <div class="ciel">
+      <div id="solde"></div>
+      <canvas id="piste" role="img" aria-label="Montagne russe : chaque wagon est un token qui monte la courbe de prix de pump.fun"></canvas>
+    </div>
+    <div id="c-direct" class="page"><p class="libre" id="attente">Chargement…</p></div>
+  </section>
+  <section id="v-tokens" class="vue" hidden><div id="c-tokens" class="page"></div></section>
+  <section id="v-journal" class="vue" hidden><div id="c-journal" class="page"></div></section>
+  <section id="v-labo" class="vue" hidden><div id="c-labo" class="page"></div></section>
+  <section id="v-fiabilite" class="vue" hidden><div id="c-fiabilite" class="page"></div></section>
+</main>
+<nav id="onglets" aria-label="Écrans">
+  <a href="#direct" id="o-direct"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19c7 0 9-1 12-6s4-8 8-8M7 19v2M12 16.5V21M17 9v12"/></svg>Direct</a>
+  <a href="#tokens" id="o-tokens"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v3.2a1.8 1.8 0 0 0 0 3.6V17H3v-3.2a1.8 1.8 0 0 0 0-3.6zM14 7v2M14 11v2M14 15v2"/></svg>Tokens</a>
+  <a href="#journal" id="o-journal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h3"/></svg>Journal</a>
+  <a href="#labo" id="o-labo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M7.5 15h9"/></svg>Labo</a>
+  <a href="#fiabilite" id="o-fiabilite"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.5-3 8-7.5 9.5-4.500-1.500-7.500-5-7.500-9.500V6zM8.500 12l2.500 2.500 4.500-5"/></svg>Fiabilité</a>
+</nav>
+<dialog id="feuille" aria-labelledby="titre-feuille"><div id="fiche"></div></dialog>
+<p id="toast" role="status" aria-live="polite"></p>
+<script>
+setTimeout(function () {
+  var a = document.getElementById("attente");
+  if (a) a.textContent = "La page n'a pas démarré. Recharge-la, ou mets ton appareil à jour : il faut iOS 17.5 ou un navigateur de 2024.";
+}, 7000);
+</script>
+<script type="module">
+/*SCRIPT*/
+</script>
+</body>
+</html>
