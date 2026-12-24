@@ -22,7 +22,7 @@ Toutes les 30 minutes environ :
 | Foule | Le token qui attire le plus d'acheteurs différents |
 | Hasard | Un token au hasard : un agent qui ne fait pas mieux que lui ne sait rien |
 
-Tous achètent dans le même groupe de tokens : diplômés de pump.fun, moins de 24 heures, réserve officielle dont personne ne peut retirer la liquidité.
+Tous achètent dans le même groupe de tokens : diplômés de pump.fun depuis moins de 3 jours, au moins 1 000 $ échangés en 15 minutes, et toujours dans la réserve officielle créée par pump.fun.
 Tous vendent de la même façon : +100 %, −35 %, ou au bout de 6 heures. Mise : 5 % du portefeuille.
 
 Coûts comptés : 1,25 % de frais et 1 % de glissement à l'achat comme à la vente (3 % sur un stop), 0,0003 SOL de priorité par transaction, achat une minute après la décision.

@@ -6,27 +6,25 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { eclaircir, passage } from "./passage.mjs";
-import { AGENTS, choix, DIPLOME, hasard, officielle, prixA, resultat, SORTIE, suivre, terrain } from "./regles.mjs";
-import { reserve } from "./sources.mjs";
+import { AGENTS, choix, DIPLOME, hasard, prixA, resultat, SORTIE, suivre, terrain } from "./regles.mjs";
+import { echanges, officielles, reserve, usage } from "./sources.mjs";
 
 const T0 = 1_800_000_000, SOLUSD = 60;
 const pct = (r) => r * 100;
 
 /** Une réserve officielle dont la capitalisation vaut `x` fois celle du diplôme. */
 const jeton = (x = 2, plus = {}) => ({
-  mint: "Aaaapump", pool: "P", dex: "pumpswap", nom: "Test", ne: T0 - 3600, prix: 1e-6, sol: SOLUSD,
-  capi: DIPLOME.capi * x * SOLUSD, liq: DIPLOME.liq * Math.sqrt(x) * SOLUSD,
+  mint: "Aaaapump", pool: "P", dex: "pumpswap", officielle: true, nom: "Test", ne: T0 - 3600, prix: 1e-6, sol: SOLUSD, capi: DIPLOME * x * SOLUSD, liq: 10_000,
   var: [5, 30, 40, 50, 60, 60], vol: [500, 5000, 9000, 9000, 9000, 9000], tx: Array(6).fill([200, 60, 100, 30]), ...plus,
 });
 const plat = (n, p = 1) => Array.from({ length: n }, (_, i) => [T0 + i * 60, p, p, p, p, 10]);
 
-test("seule la réserve créée par pump.fun au diplôme est jouée", () => {
-  assert.ok(officielle(jeton(1)) && officielle(jeton(20)));
-  assert.ok(!officielle(jeton(2, { liq: DIPLOME.liq * 0.2 * SOLUSD })), "réserve trop peu remplie pour ce prix");
-  assert.ok(!officielle(jeton(2, { dex: "pump-fun" })) && !officielle(jeton(2, { liq: 0 })) && !officielle(jeton(2, { sol: null })));
-  assert.ok(terrain(jeton(2), T0));
+test("seuls les vrais diplômés de pump.fun sont joués", () => {
+  assert.ok(terrain(jeton(2), T0) && terrain(jeton(0.6), T0) && terrain(jeton(90), T0));
+  assert.ok(!terrain(jeton(2, { officielle: false }), T0) && !terrain(jeton(2, { officielle: undefined }), T0), "réserve ouverte par un inconnu");
   assert.ok(!terrain(jeton(2, { mint: "Aaaa" }), T0), "token qui ne vient pas de pump.fun");
-  assert.ok(!terrain(jeton(2, { ne: T0 - 90_000 }), T0) && !terrain(jeton(2, { vol: [0, 999, 0, 0, 0, 0] }), T0));
+  assert.ok(!terrain(jeton(2, { dex: "pump-fun" }), T0) && !terrain(jeton(2, { sol: null }), T0));
+  assert.ok(!terrain(jeton(2, { ne: T0 - 80 * 3600 }), T0) && !terrain(jeton(2, { vol: [0, 999, 0, 0, 0, 0] }), T0));
   assert.ok(!terrain(jeton(500), T0) && !terrain(jeton(0.3), T0));
 });
 
@@ -89,6 +87,35 @@ test("lecture d'une réserve de GeckoTerminal", () => {
   assert.equal(reserve(p), null);
 });
 
+test("réserve officielle et derniers échanges, lus dans les réponses de GeckoTerminal", async () => {
+  const vrai = globalThis.fetch;
+  const demandes = [];
+  globalThis.fetch = async (url) => {
+    demandes.push(url);
+    const data = url.includes("/tokens/multi/")
+      ? [
+          { attributes: { address: "A", launchpad_details: { completed: true, migrated_destination_pool_address: "RA" } } },
+          { attributes: { address: "B", launchpad_details: { completed: false, migrated_destination_pool_address: null } } },
+          { attributes: { address: "C", launchpad_details: null } },
+        ]
+      : [
+          { attributes: { block_timestamp: "2026-12-24T13:00:50Z", kind: "sell", volume_in_usd: "12.3456", tx_from_address: "w1" } },
+          { attributes: { block_timestamp: "2026-12-24T13:00:10Z", kind: "buy", volume_in_usd: "0.5", tx_from_address: "w2" } },
+        ];
+    return { ok: true, status: 200, json: async () => ({ data }) };
+  };
+  try {
+    const o = await officielles(["A", "B", "C"], Date.now() + 60_000);
+    assert.deepEqual([...o], [["A", "RA"], ["B", null]], "un token sans renseignement n'est pas joué");
+    const t = Date.parse("2026-12-24T13:00:10Z") / 1000;
+    assert.deepEqual(await echanges("RA", Date.now() + 60_000), [[t, 0.5, 0], [t + 40, -12.35, 1]]);
+    assert.equal(usage.gt, 2);
+    assert.ok(demandes[0].endsWith("/tokens/multi/A,B,C"));
+  } finally {
+    globalThis.fetch = vrai;
+  }
+});
+
 /** Faux marché : des tokens naissent sans arrêt, leur prix est fixé d'avance, minute par minute. */
 function marche({ panne = () => false, mouvement = 0.12 } = {}) {
   const jetons = [];
@@ -108,16 +135,29 @@ function marche({ panne = () => false, mouvement = 0.12 } = {}) {
   const vifs = () => jetons.filter((j) => j.ne < maintenant() - 120 && maintenant() - j.ne < 5 * 3600);
   const vue = (j) => {
     const prix = prixA(j.b, maintenant()), x = prix / 1e-6;
-    return { ...jeton(Math.max(0.6, x)), mint: j.mint, pool: j.pool, nom: `T${j.i}`, ne: j.ne, prix, tx: Array(6).fill([200, 90, 60 + j.i, Math.round(hasard(`w${j.i}${maintenant()}`) * 60)]), var: [6, 30, 0, j.i % 3 ? -40 : 10, 0, 0] };
+    return { ...jeton(Math.max(0.6, x)), officielle: undefined, mint: j.mint, pool: j.pool, nom: `T${j.i}`, ne: j.ne, prix, tx: Array(6).fill([200, 90, 60 + j.i, Math.round(hasard(`w${j.i}${maintenant()}`) * 60)]), var: [6, 30, 0, j.i % 3 ? -40 : 10, 0, 0] };
   };
   const source = {
     async gecko(path) {
       etat.t += 3000;
       if (panne("gecko", maintenant())) return null;
       const page = Number(path.match(/page=(\d+)/)[1]);
-      return { data: vifs().slice((page - 1) * 20, page * 20).map(vue) };
+      // Un token sur cinq est repéré par une fausse réserve, où le prix est inventé.
+      return { data: vifs().slice((page - 1) * 20, page * 20).map((j) => (j.i % 5 ? vue(j) : { ...vue(j), pool: `FAUX${j.i}`, prix: 1 })) };
     },
     reserve: (x) => x,
+    async officielles(mints) {
+      etat.t += 3000;
+      return panne("officielles", maintenant()) ? new Map() : new Map(mints.map((m) => [m, `R${m.match(/\d+/)[0]}`]));
+    },
+    async relire(pools) {
+      etat.t += 3000;
+      return panne("relire", maintenant()) ? [] : pools.map((p) => vue(jetons.find((j) => j.pool === p)));
+    },
+    async echanges() {
+      etat.t += 3000;
+      return panne("echanges", maintenant()) ? null : [[maintenant(), 5, 0]];
+    },
     async prix(mints) {
       if (panne("prix", maintenant())) return new Map();
       return new Map(mints.map((m) => { const j = jetons.find((k) => k.mint === m); return [m, [{ pool: j.pool, dex: "pumpswap", prix: prixA(j.b, maintenant()), liens: 1, boost: 0 }]]; }));
@@ -160,6 +200,7 @@ test("deux jours de passages : comptes justes, sans connaître le futur", async 
   for (const t of finis) {
     const j = m.jetons.find((k) => k.mint === t.mint);
     assert.equal(t.entree, prixA(j.b, t.t + 60), "prix d'achat : une minute après la décision");
+    assert.ok(t.entree < 0.1, "jamais dans une fausse réserve");
     const s = suivre(j.b, t.t, t.t + 30_000);
     assert.deepEqual([s.sortie.t, s.sortie.prix, s.sortie.raison], [t.fin, t.sortie, t.raison], "même résultat que la courbe complète");
   }
@@ -171,6 +212,7 @@ test("deux jours de passages : comptes justes, sans connaître le futur", async 
   assert.ok(un[0].bougies.b.length > 100 && un[0].bougies.b[0].length === 6);
   assert.ok(statSync(join(dossier, "etat.json")).size < 200_000, `état : ${statSync(join(dossier, "etat.json")).size} octets`);
   assert.ok(etat.attente < 100);
+  assert.ok(etat.terrain.length > 5 && etat.terrain.every((x) => x.pool.startsWith("R")));
 });
 
 test("sources en panne : rien ne se perd, rien ne s'invente", async () => {
@@ -184,6 +226,11 @@ test("sources en panne : rien ne se perd, rien ne s'invente", async () => {
   assert.ok(finis.length > 40);
   assert.equal(AGENTS.reduce((s, { id }) => s + etat.agents[id].ecartes, 0), 0, "une panne de 7 heures ne fait perdre aucun trade");
   for (const { id } of AGENTS) assert.ok(Number.isFinite(etat.agents[id].valeur));
+});
+
+test("réserve officielle inconnue : aucun achat au hasard", async () => {
+  const { passes } = await jouer(6, { panne: (quoi) => quoi === "officielles" });
+  assert.ok(passes.every((p) => p.pages > 0 && p.achats.length === 0 && p.actifs.length === 0));
 });
 
 test("jamais plus de 10 positions, même quand rien ne se vend", async () => {

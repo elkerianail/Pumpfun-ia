@@ -1,7 +1,7 @@
 // Ce que chaque agent a le droit d'acheter, et comment un trade fictif se termine. Aucune dépendance, aucun réseau.
 
-/** Un token pump.fun « diplômé » quitte sa courbe avec 85 SOL face à 206,9 millions de tokens : 410 SOL de capitalisation, 170 SOL de liquidité. */
-export const DIPLOME = { capi: 410.8, liq: 170 };
+/** Capitalisation d'un token pump.fun, en SOL, au moment où il quitte sa courbe : il est « diplômé ». */
+export const DIPLOME = 410.8;
 
 /** Même façon de vendre pour tous : seule la façon d'acheter est mise à l'épreuve. */
 export const SORTIE = { gainPct: 100, stopPct: 35, dureeMaxH: 6 };
@@ -10,7 +10,7 @@ export const PORTEFEUILLE = { depart: 1, misePct: 5, positionsMax: 10 };
 
 const H = 3600;
 const part = (a, b) => (b > 0 ? a / b : 0);
-const capi = (x) => x.capi / x.sol / DIPLOME.capi;
+const capi = (x) => x.capi / x.sol / DIPLOME;
 const acheteurs = (x) => x.tx[1]?.[2] ?? 0;
 const vendeurs = (x) => part(x.tx[1]?.[3] ?? 0, acheteurs(x));
 
@@ -18,7 +18,7 @@ const vendeurs = (x) => part(x.tx[1]?.[3] ?? 0, acheteurs(x));
  * Règles figées le 24 décembre 2026, avant le premier trade. Les changer remet leurs résultats à zéro : changer `version`.
  * `veut` : le token remplit les conditions. `note` : à conditions remplies, le mieux noté est acheté.
  */
-export const VERSION = 1;
+export const VERSION = 2;
 export const AGENTS = [
   {
     id: "calme", nom: "Peu de vendeurs", texte: "Beaucoup d'acheteurs, très peu de vendeurs depuis 15 minutes.",
@@ -42,23 +42,16 @@ export const AGENTS = [
   },
 ];
 
-/** Assez d'échanges pour valoir le coup d'œil : token créé sur pump.fun, moins de 24 heures, 1 000 $ échangés en 15 minutes. */
+/** Assez d'échanges pour valoir le coup d'œil : token créé sur pump.fun, moins de 3 jours, 1 000 $ échangés en 15 minutes. */
 export function actif(x, now) {
-  return x.mint.endsWith("pump") && now - x.ne <= 24 * H && x.vol[1] >= 1000 && x.capi > 0;
+  return x.mint.endsWith("pump") && now - x.ne <= 72 * H && x.vol[1] >= 1000 && x.capi > 0 && x.sol > 0;
 }
 
 /**
- * La réserve créée par pump.fun au diplôme : sa liquidité est détruite, personne ne peut la retirer.
- * Une réserve ouverte par quelqu'un d'autre n'a pas ce rapport entre prix et liquidité.
+ * Le terrain de jeu commun : la réserve créée par pump.fun au diplôme (`officielle`), dont personne ne peut retirer la liquidité de départ.
+ * Au-delà de 40 000 SOL de capitalisation, le prix est le plus souvent fabriqué par quelques wallets.
  */
-export function officielle(x) {
-  if (x.dex !== "pumpswap" || !(x.sol > 0) || !(x.liq > 0)) return false;
-  const rapport = part(x.liq / x.sol, DIPLOME.liq * Math.sqrt(capi(x)));
-  return rapport > 0.7 && rapport < 1.4;
-}
-
-/** Le terrain de jeu commun. Au-delà de 40 000 SOL en une journée, le prix est fabriqué par quelques wallets. */
-export const terrain = (x, now) => actif(x, now) && officielle(x) && capi(x) >= 0.5 && capi(x) <= 100;
+export const terrain = (x, now) => x.officielle === true && x.dex === "pumpswap" && actif(x, now) && capi(x) >= 0.5 && capi(x) <= 100;
 
 /** Le token que l'agent achète parmi ceux du terrain, ou null. */
 export function choix(agent, tokens, now) {

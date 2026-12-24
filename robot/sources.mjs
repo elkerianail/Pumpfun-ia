@@ -44,6 +44,7 @@ export async function gecko(path, finAvant) {
 const nombre = (x) => (x === null || x === undefined || x === "" || !Number.isFinite(Number(x)) ? null : Number(x));
 const court = (x) => (x === null ? null : Number(x.toPrecision(6)));
 const PERIODES = ["m5", "m15", "m30", "h1", "h6", "h24"];
+const DUREES = ["m5", "h1", "h6", "h24"];
 
 /** Une réserve de GeckoTerminal, réduite à ce qui sert. null : ce n'est pas un token pump.fun coté en SOL. */
 export function reserve(p) {
@@ -54,11 +55,46 @@ export function reserve(p) {
   return {
     mint, pool: a.address, dex, nom: String(a.name ?? "").split(" / ")[0].slice(0, 24), ne: Math.round(Date.parse(a.pool_created_at) / 1000),
     prix: court(nombre(a.base_token_price_quote_token)), sol: court(nombre(a.quote_token_price_usd)),
-    capi: court(nombre(a.fdv_usd)), liq: court(nombre(a.reserve_in_usd)),
+    capi: court(nombre(a.fdv_usd)), liq: court(nombre(a.reserve_in_usd)), verrou: nombre(a.locked_liquidity_percentage),
     var: par(a.price_change_percentage, (x) => court(nombre(x))), vol: par(a.volume_usd, (x) => court(nombre(x))),
     // achats, ventes, acheteurs différents, vendeurs différents
     tx: par(a.transactions, (t) => (t ? [t.buys, t.sells, t.buyers, t.sellers] : null)),
   };
+}
+
+/**
+ * Où chaque token pump.fun s'échange après son diplôme : l'adresse de la réserve créée par pump.fun, ou null s'il est encore sur sa courbe.
+ * N'importe qui peut ouvrir une autre réserve pour le même token, et vider la sienne : celles-là ne comptent pas.
+ */
+export async function officielles(mints, finAvant) {
+  const out = new Map();
+  for (let i = 0; i < mints.length; i += 30) {
+    const r = await gecko(`/tokens/multi/${mints.slice(i, i + 30).join(",")}`, finAvant);
+    for (const { attributes: a } of r?.data ?? []) if (a?.launchpad_details) out.set(a.address, a.launchpad_details.migrated_destination_pool_address ?? null);
+  }
+  return out;
+}
+
+/** Les chiffres du moment de quelques réserves. */
+export async function relire(pools, finAvant) {
+  const out = [];
+  for (let i = 0; i < pools.length; i += 30) {
+    const r = await gecko(`/pools/multi/${pools.slice(i, i + 30).join(",")}`, finAvant);
+    out.push(...(r?.data ?? []).map(reserve).filter(Boolean));
+  }
+  return out;
+}
+
+/** Les 300 derniers échanges, du plus ancien au plus récent : [heure, montant en dollars (négatif pour une vente), numéro du wallet]. */
+export async function echanges(pool, finAvant) {
+  const r = await gecko(`/pools/${pool}/trades`, finAvant);
+  if (!Array.isArray(r?.data)) return null;
+  const wallets = new Map();
+  return r.data.map(({ attributes: a }) => a).reverse().map((a) => {
+    if (!wallets.has(a.tx_from_address)) wallets.set(a.tx_from_address, wallets.size);
+    const usd = Number(Number(a.volume_in_usd).toPrecision(4));
+    return [Math.round(Date.parse(a.block_timestamp) / 1000), a.kind === "sell" ? -usd : usd, wallets.get(a.tx_from_address)];
+  });
 }
 
 /** Bougies d'une minute, prix en SOL, de la plus ancienne à la plus récente : [heure, ouverture, haut, bas, clôture, volume]. */
@@ -81,6 +117,8 @@ export async function prix(mints) {
         const one = {
           pool: p.pairAddress, dex: p.dexId === "pumpfun" ? "pump-fun" : "pumpswap", prix: nombre(p.priceNative), liq: nombre(p.liquidity?.usd), capi: nombre(p.fdv),
           liens: (p.info?.websites?.length ?? 0) + (p.info?.socials?.length ?? 0), boost: p.boosts?.active ?? 0,
+          var: DUREES.map((k) => nombre(p.priceChange?.[k])), vol: DUREES.map((k) => nombre(p.volume?.[k])),
+          tx: DUREES.map((k) => (p.txns?.[k] ? [p.txns[k].buys, p.txns[k].sells] : null)),
         };
         out.set(mint, [...(out.get(mint) ?? []), one]);
       }
