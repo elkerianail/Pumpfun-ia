@@ -64,7 +64,8 @@ jobs:
           git diff --cached --quiet || git commit -qm "Passage du $(date -u +%FT%H:%MZ)"
           git push -q origin donnees
       - name: Programmer le passage suivant
-        if: steps.passage.outputs.fait == 'true'
+        # Un relais qui n'a rien fait, parce qu'un autre passage venait d'avoir lieu, doit quand même passer la main.
+        if: steps.passage.outputs.fait == 'true' || inputs.relais
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -75,5 +76,5 @@ jobs:
           elif [ "$(gh run list --workflow robot.yml --status waiting --json databaseId --jq length)" -gt 0 ]; then
             echo "Un passage attend déjà son tour."
           else
-            gh workflow run robot.yml --ref main -f relais=true
+            gh workflow run robot.yml --ref main -f relais=true || echo "Robot désactivé : pas de passage suivant."
           fi
