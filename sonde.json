@@ -1,0 +1,1450 @@
+[
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=1",
+  "status": 200,
+  "ms": 183,
+  "limites": {},
+  "taille": 33365,
+  "n": 20,
+  "exemple": [
+   {
+    "id": "solana_4GVHSD4mT92qZCEe1YaJNYQBmRn65Mzyu6zGBDCyckNP",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.000569621711168046186639626784077284592772371877544533325582186559",
+     "base_token_price_native_currency": "0.00000939094557990616",
+     "quote_token_price_usd": "140.97038745931722840178891027082435534312565726852701787521652",
+     "quote_token_price_native_currency": "2.32447299184668",
+     "base_token_price_quote_token": "0.000004040032133",
+     "quote_token_price_base_token": "247522.78373547",
+     "address": "4GVHSD4mT92qZCEe1YaJNYQBmRn65Mzyu6zGBDCyckNP",
+     "name": "TINFOIL / NVDAx",
+     "pool_created_at": "2026-12-17T20:50:49Z",
+     "fdv_usd": "569621.703390331",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0.996",
+      "m15": "2.016",
+      "m30": "2.376",
+      "h1": "1.489",
+      "h6": "-0.677",
+      "h24": "15.273"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 7,
+       "sells": 0,
+       "buyers": 6,
+       "sellers": 0,
+       "unique_traders": 6
+      },
+      "m15": {
+       "buys": 39,
+       "sells": 7,
+       "buyers": 11,
+       "sellers": 7,
+       "unique_traders": 11
+      },
+      "m30": {
+       "buys": 57,
+       "sells": 11,
+       "buyers": 12,
+       "sellers": 8,
+       "unique_traders": 12
+      },
+      "h1": {
+       "buys": 92,
+       "sells": 19,
+       "buyers": 12,
+       "sellers": 8,
+       "unique_traders": 12
+      },
+      "h6": {
+       "buys": 738,
+       "sells": 161,
+       "buyers": 25,
+       "sellers": 17,
+       "unique_traders": 29
+      },
+      "h24": {
+       "buys": 3311,
+       "sells": 891,
+       "buyers": 63,
+       "sellers": 97,
+       "unique_traders": 131
+      }
+     },
+     "volume_usd": {
+      "m5": "137.6879978612",
+      "m15": "605.6005138678",
+      "m30": "689.4106998171",
+      "h1": "830.9442856505",
+      "h6": "6556.4897046854",
+      "h24": "40208.0233443351"
+     },
+     "reserve_in_usd": "49156.1637"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "solana_J7Zw7Bqx97wKtxqx9Npy7K4rmn72WNgeT4HkruHf5yqs",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "solana_Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "meteora-damm-v2",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "solana_5BQCndqT4ZHv4PDqVX4kXD2rZNLfDb64akKd1ATrVwsz",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.06642996840752458376136474491203888153971656",
+     "base_token_price_native_currency": "0.00109614046927185",
+     "quote_token_price_usd": "0.9992495514681002006426560498886030577875728",
+     "quote_token_price_native_currency": "0.0165289867731307",
+     "base_token_price_quote_token": "0.06631625304",
+     "quote_token_price_base_token": "15.079259672",
+     "address": "5BQCndqT4ZHv4PDqVX4kXD2rZNLfDb64akKd1ATrVwsz",
+     "name": "STONK / USDC",
+     "pool_created_at": "2026-10-04T05:57:40Z",
+     "fdv_usd": "49868217.2573124",
+     "market_cap_usd": "49869850.4830118",
+     "price_change_percentage": {
+      "m5": "0.015",
+      "m15": "0.897",
+      "m30": "2.568",
+      "h1": "4.356",
+      "h6": "8.677",
+      "h24": "11.378"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 6,
+       "buyers": 0,
+       "sellers": 6,
+       "unique_traders": 6
+      },
+      "m15": {
+       "buys": 79,
+       "sells": 294,
+       "buyers": 47,
+       "sellers": 95,
+       "unique_traders": 125
+      },
+      "m30": {
+       "buys": 168,
+       "sells": 575,
+       "buyers": 80,
+       "sellers": 143,
+       "unique_traders": 191
+      },
+      "h1": {
+       "buys": 268,
+       "sells": 1062,
+       "buyers": 114,
+       "sellers": 203,
+       "unique_traders": 277
+      },
+      "h6": {
+       "buys": 1142,
+       "sells": 2764,
+       "buyers": 345,
+       "sellers": 579,
+       "unique_traders": 802
+      },
+      "h24": {
+       "buys": 4670,
+       "sells": 6274,
+       "buyers": 1263,
+       "sellers": 1804,
+       "unique_traders": 2613
+      }
+     },
+     "volume_usd": {
+      "m5": "23.4600497457",
+      "m15": "8988.495980591",
+      "m30": "18182.3251601177",
+      "h1": "31382.657441314",
+      "h6": "90151.6659439006",
+      "h24": "249898.449820367"
+     },
+     "reserve_in_usd": "26782.5587"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "solana_6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "orca",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=1h&page=1",
+  "status": 200,
+  "ms": 23,
+  "limites": {},
+  "taille": 33523,
+  "n": 20,
+  "exemple": [
+   {
+    "id": "solana_F42tZnKPavq1VUcrL6ymhc6YqVpt84fWwgzbNTv2wb3W",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.000422343342551011428244330051880195299143358230685558350349518051",
+     "base_token_price_native_currency": "0.00000702930308967085",
+     "quote_token_price_usd": "60.650921040463335888876481134794343491032827713",
+     "quote_token_price_native_currency": "1.0",
+     "base_token_price_quote_token": "0.00000702930309",
+     "quote_token_price_base_token": "142261.613597149",
+     "address": "F42tZnKPavq1VUcrL6ymhc6YqVpt84fWwgzbNTv2wb3W",
+     "name": "KINS / SOL",
+     "pool_created_at": "2026-05-22T17:47:24Z",
+     "fdv_usd": "418441.537110372",
+     "market_cap_usd": "418441.537110372",
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "0.555",
+      "m30": "-0.603",
+      "h1": "3.084",
+      "h6": "3.28",
+      "h24": "9.87"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m15": {
+       "buys": 1,
+       "sells": 3,
+       "buyers": 1,
+       "sellers": 2,
+       "unique_traders": 3
+      },
+      "m30": {
+       "buys": 2,
+       "sells": 3,
+       "buyers": 2,
+       "sellers": 2,
+       "unique_traders": 4
+      },
+      "h1": {
+       "buys": 13,
+       "sells": 73,
+       "buyers": 7,
+       "sellers": 35,
+       "unique_traders": 40
+      },
+      "h6": {
+       "buys": 95,
+       "sells": 178,
+       "buyers": 51,
+       "sellers": 104,
+       "unique_traders": 135
+      },
+      "h24": {
+       "buys": 1569,
+       "sells": 2599,
+       "buyers": 395,
+       "sellers": 473,
+       "unique_traders": 594
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "131.0919868666",
+      "m30": "141.9171223887",
+      "h1": "2010.49994329",
+      "h6": "4775.5984937468",
+      "h24": "103588.594014416"
+     },
+     "reserve_in_usd": "83446.0082"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "solana_Tqj8yFmagrg7oorpQkVGYR52r96RFTamvWfth9bpump",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "solana_So11111111111111111111111111111111111111112",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "pumpswap",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/dexes?page=1",
+  "status": 200,
+  "ms": 104,
+  "limites": {},
+  "taille": 2872,
+  "n": 40,
+  "exemple": [
+   {
+    "id": "raydium",
+    "type": "dex",
+    "attributes": {
+     "name": "Raydium"
+    }
+   },
+   {
+    "id": "orca",
+    "type": "dex",
+    "attributes": {
+     "name": "Orca"
+    }
+   },
+   {
+    "id": "raydium-clmm",
+    "type": "dex",
+    "attributes": {
+     "name": "Raydium (CLMM)"
+    }
+   },
+   {
+    "id": "fluxbeam",
+    "type": "dex",
+    "attributes": {
+     "name": "FluxBeam"
+    }
+   },
+   {
+    "id": "meteora",
+    "type": "dex",
+    "attributes": {
+     "name": "Meteora"
+    }
+   },
+   {
+    "id": "dexlab",
+    "type": "dex",
+    "attributes": {
+     "name": "Dexlab"
+    }
+   },
+   {
+    "id": "daos-fun",
+    "type": "dex",
+    "attributes": {
+     "name": "Daos.fun"
+    }
+   },
+   {
+    "id": "pumpswap",
+    "type": "dex",
+    "attributes": {
+     "name": "PumpSwap"
+    }
+   },
+   {
+    "id": "virtuals-solana",
+    "type": "dex",
+    "attributes": {
+     "name": "Virtuals (Solana)"
+    }
+   },
+   {
+    "id": "boop-fun",
+    "type": "dex",
+    "attributes": {
+     "name": "Boop.fun"
+    }
+   },
+   {
+    "id": "saros-amm",
+    "type": "dex",
+    "attributes": {
+     "name": "Saros AMM"
+    }
+   },
+   {
+    "id": "meteora-dbc",
+    "type": "dex",
+    "attributes": {
+     "name": "Meteora DBC"
+    }
+   },
+   {
+    "id": "byreal",
+    "type": "dex",
+    "attributes": {
+     "name": "Byreal"
+    }
+   },
+   {
+    "id": "pancakeswap-v3-solana",
+    "type": "dex",
+    "attributes": {
+     "name": "Pancakeswap V3 (Solana)"
+    }
+   },
+   {
+    "id": "meteora-damm-v2",
+    "type": "dex",
+    "attributes": {
+     "name": "Meteora DAMM V2"
+    }
+   },
+   {
+    "id": "raydium-launchlab",
+    "type": "dex",
+    "attributes": {
+     "name": "Raydium Launchlab"
+    }
+   },
+   {
+    "id": "pump-fun",
+    "type": "dex",
+    "attributes": {
+     "name": "Pump.fun"
+    }
+   },
+   {
+    "id": "saros-dlmm",
+    "type": "dex",
+    "attributes": {
+     "name": "Saros DLMM"
+    }
+   },
+   {
+    "id": "wavebreak",
+    "type": "dex",
+    "attributes": {
+     "name": "Wavebreak"
+    }
+   },
+   {
+    "id": "heaven",
+    "type": "dex",
+    "attributes": {
+     "name": "Heaven"
+    }
+   },
+   {
+    "id": "token-mill",
+    "type": "dex",
+    "attributes": {
+     "name": "Token Mill"
+    }
+   },
+   {
+    "id": "defituna",
+    "type": "dex",
+    "attributes": {
+     "name": "DeFiTuna"
+    }
+   },
+   {
+    "id": "moonit",
+    "type": "dex",
+    "attributes": {
+     "name": "Moonit"
+    }
+   },
+   {
+    "id": "humidifi",
+    "type": "dex",
+    "attributes": {
+     "name": "Humidifi"
+    }
+   },
+   {
+    "id": "zora",
+    "type": "dex",
+    "attributes": {
+     "name": "Zora"
+    }
+   },
+   {
+    "id": "bags-fm",
+    "type": "dex",
+    "attributes": {
+     "name": "Bags.fm"
+    }
+   },
+   {
+    "id": "moonshot",
+    "type": "dex",
+    "attributes": {
+     "name": "Moonshot"
+    }
+   },
+   {
+    "id": "clanker-solana",
+    "type": "dex",
+    "attributes": {
+     "name": "Clanker (Solana)"
+    }
+   },
+   {
+    "id": "printr-v2",
+    "type": "dex",
+    "attributes": {
+     "name": "Printr V2"
+    }
+   },
+   {
+    "id": "manifest",
+    "type": "dex",
+    "attributes": {
+     "name": "Manifest"
+    }
+   },
+   {
+    "id": "metadao",
+    "type": "dex",
+    "attributes": {
+     "name": "MetaDAO"
+    }
+   },
+   {
+    "id": "zerofi",
+    "type": "dex",
+    "attributes": {
+     "name": "ZeroFi"
+    }
+   },
+   {
+    "id": "easya-kickstart",
+    "type": "dex",
+    "attributes": {
+     "name": "EasyA Kickstart"
+    }
+   },
+   {
+    "id": "stonkfun",
+    "type": "dex",
+    "attributes": {
+     "name": "StonkFun"
+    }
+   },
+   {
+    "id": "letsbonk-fun",
+    "type": "dex",
+    "attributes": {
+     "name": "letsbonk.fun"
+    }
+   },
+   {
+    "id": "hadron",
+    "type": "dex",
+    "attributes": {
+     "name": "Hadron"
+    }
+   },
+   {
+    "id": "memefun",
+    "type": "dex",
+    "attributes": {
+     "name": "Meme.fun"
+    }
+   },
+   {
+    "id": "jup-lend-amm",
+    "type": "dex",
+    "attributes": {
+     "name": "Jup Lend AMM"
+    }
+   },
+   {
+    "id": "deepswap",
+    "type": "dex",
+    "attributes": {
+     "name": "DeepSwap"
+    }
+   },
+   {
+    "id": "meteora-dlmm-pro",
+    "type": "dex",
+    "attributes": {
+     "name": "Meteora DLMM Pro"
+    }
+   }
+  ]
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/dexes/pump-fun/pools?sort=h24_volume_usd_desc&page=1",
+  "status": 200,
+  "ms": 62,
+  "limites": {},
+  "taille": 31943,
+  "n": 20,
+  "exemple": [
+   {
+    "id": "solana_8caWNURzTPcQ5hqSGu1LjZbQupA4E5vtG3mh4R9ZEdyF",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.0000438489609758358624373541613841332855647660270514254224086172125",
+     "base_token_price_native_currency": "0.000000725308960991121",
+     "quote_token_price_usd": "0.006572853669549616417753967901938941591794914003499574556508002",
+     "quote_token_price_native_currency": "0.000113160662294105",
+     "base_token_price_quote_token": "0.006409550336",
+     "quote_token_price_base_token": "156.0171849242",
+     "address": "8caWNURzTPcQ5hqSGu1LjZbQupA4E5vtG3mh4R9ZEdyF",
+     "name": "ROCK / WLFI",
+     "pool_created_at": "2026-12-24T01:37:59Z",
+     "fdv_usd": "42441.2339891694",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "0",
+      "m30": "0",
+      "h1": "0",
+      "h6": "0",
+      "h24": "-41.972"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m15": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m30": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "h1": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "h6": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "h24": {
+       "buys": 2931,
+       "sells": 2058,
+       "buyers": 1165,
+       "sellers": 873,
+       "unique_traders": 1184
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "0.0",
+      "m30": "0.0",
+      "h1": "0.0",
+      "h6": "0.0",
+      "h24": "1740181.01696933"
+     },
+     "reserve_in_usd": "0.0"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "solana_5j3kk2oRrtHC2DYYEPBbYZBh2imwGU2Kdei62b48pump",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "solana_WLFinEv6ypjkczcS83FZqFpgFZYwQXutRbxGe7oC16g",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "pump-fun",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "solana_GeCbXgUM5SStBtxmjYgLKBQrS1Eu118AsLPpcGy7vtP2",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.00000022328462175450765753128431543016897157985985630421120575174508",
+     "base_token_price_native_currency": "0.00000000369234381977583",
+     "quote_token_price_usd": "60.47232669899734850587450142696296097196739311",
+     "quote_token_price_native_currency": "1.0",
+     "base_token_price_quote_token": "0.00000000369234382",
+     "quote_token_price_base_token": "270830683.384385",
+     "address": "GeCbXgUM5SStBtxmjYgLKBQrS1Eu118AsLPpcGy7vtP2",
+     "name": "bBTC / SOL",
+     "pool_created_at": "2026-12-23T14:19:27Z",
+     "fdv_usd": "446.5692436",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0",
+      "m15": "0",
+      "m30": "0",
+      "h1": "0",
+      "h6": "0",
+      "h24": "-87.212"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m15": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "m30": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "h1": {
+       "buys": 0,
+       "sells": 0,
+       "buyers": 0,
+       "sellers": 0,
+       "unique_traders": 0
+      },
+      "h6": {
+       "buys": 0,
+       "sells": 1,
+       "buyers": 0,
+       "sellers": 1,
+       "unique_traders": 1
+      },
+      "h24": {
+       "buys": 347,
+       "sells": 280,
+       "buyers": 37,
+       "sellers": 34,
+       "unique_traders": 37
+      }
+     },
+     "volume_usd": {
+      "m5": "0.0",
+      "m15": "0.0",
+      "m30": "0.0",
+      "h1": "0.0",
+      "h6": "2.9564247466",
+      "h24": "262192.282233032"
+     },
+     "reserve_in_usd": "81.5408"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "solana_CE5KnPRc8j5H4zqGRspogwvpvd7u52yeNGpNxhiepump",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "solana_So11111111111111111111111111111111111111112",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "pump-fun",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/dexes/pumpswap/pools?sort=h24_tx_count_desc&page=1",
+  "status": 200,
+  "ms": 92,
+  "limites": {},
+  "taille": 32769,
+  "n": 20,
+  "exemple": [
+   {
+    "id": "solana_5PmBVYvNWeLwChQDprwf3H3CtHQpT9bbjXcAVAemTToY",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.118779471139704455193164464549087441879245461405755275563545052",
+     "base_token_price_native_currency": "0.00195956496277767",
+     "quote_token_price_usd": "60.610641588472700299791283579811204207864295203",
+     "quote_token_price_native_currency": "1.0",
+     "base_token_price_quote_token": "0.001959564963",
+     "quote_token_price_base_token": "510.317350532",
+     "address": "5PmBVYvNWeLwChQDprwf3H3CtHQpT9bbjXcAVAemTToY",
+     "name": "USFF / SOL",
+     "pool_created_at": "2026-12-22T14:27:19Z",
+     "fdv_usd": "118758357.16095",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0.191",
+      "m15": "1",
+      "m30": "1.974",
+      "h1": "4.446",
+      "h6": "30.011",
+      "h24": "-58.888"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 201,
+       "sells": 9,
+       "buyers": 80,
+       "sellers": 9,
+       "unique_traders": 88
+      },
+      "m15": {
+       "buys": 1165,
+       "sells": 46,
+       "buyers": 387,
+       "sellers": 38,
+       "unique_traders": 423
+      },
+      "m30": {
+       "buys": 2561,
+       "sells": 118,
+       "buyers": 839,
+       "sellers": 110,
+       "unique_traders": 946
+      },
+      "h1": {
+       "buys": 5349,
+       "sells": 139,
+       "buyers": 1729,
+       "sellers": 130,
+       "unique_traders": 1853
+      },
+      "h6": {
+       "buys": 33183,
+       "sells": 282,
+       "buyers": 2062,
+       "sellers": 249,
+       "unique_traders": 2066
+      },
+      "h24": {
+       "buys": 156396,
+       "sells": 2978,
+       "buyers": 2310,
+       "sellers": 1770,
+       "unique_traders": 2330
+      }
+     },
+     "volume_usd": {
+      "m5": "368.2812678784",
+      "m15": "1941.1991153761",
+      "m30": "3737.1443442586",
+      "h1": "7354.1018928564",
+      "h6": "41849.5517642915",
+      "h24": "393495.803625764"
+     },
+     "reserve_in_usd": "712196.4326"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "solana_47MpD2CfEZEmJESzkrAmtGi74ieuWC96o1hRRbTDpump",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "solana_So11111111111111111111111111111111111111112",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "pumpswap",
+       "type": "dex"
+      }
+     }
+    }
+   },
+   {
+    "id": "solana_CF2jgBrtDu8FP73d3edaNVYUqAEci9md3Cc4XpNmbbXT",
+    "type": "pool",
+    "attributes": {
+     "base_token_price_usd": "0.185838966699453042238676155867097517879625684464390420383662805",
+     "base_token_price_native_currency": "0.00306595348516456",
+     "quote_token_price_usd": "60.610641588472700299791283579811204207864295203",
+     "quote_token_price_native_currency": "1.0",
+     "base_token_price_quote_token": "0.003065953485",
+     "quote_token_price_base_token": "326.162808679",
+     "address": "CF2jgBrtDu8FP73d3edaNVYUqAEci9md3Cc4XpNmbbXT",
+     "name": "USQR / SOL",
+     "pool_created_at": "2026-12-22T14:19:19Z",
+     "fdv_usd": "185932141.9343",
+     "market_cap_usd": null,
+     "price_change_percentage": {
+      "m5": "0.115",
+      "m15": "0.502",
+      "m30": "0.993",
+      "h1": "2.412",
+      "h6": "16.48",
+      "h24": "-51.137"
+     },
+     "transactions": {
+      "m5": {
+       "buys": 185,
+       "sells": 11,
+       "buyers": 70,
+       "sellers": 11,
+       "unique_traders": 81
+      },
+      "m15": {
+       "buys": 1115,
+       "sells": 11,
+       "buyers": 370,
+       "sellers": 11,
+       "unique_traders": 381
+      },
+      "m30": {
+       "buys": 2507,
+       "sells": 83,
+       "buyers": 818,
+       "sellers": 83,
+       "unique_traders": 901
+      },
+      "h1": {
+       "buys": 5291,
+       "sells": 97,
+       "buyers": 1708,
+       "sellers": 97,
+       "unique_traders": 1802
+      },
+      "h6": {
+       "buys": 33164,
+       "sells": 120,
+       "buyers": 2027,
+       "sellers": 120,
+       "unique_traders": 2029
+      },
+      "h24": {
+       "buys": 154743,
+       "sells": 3183,
+       "buyers": 2095,
+       "sellers": 1744,
+       "unique_traders": 2107
+      }
+     },
+     "volume_usd": {
+      "m5": "150.7089248748",
+      "m15": "999.9862526078",
+      "m30": "2185.4711761822",
+      "h1": "4534.8127171426",
+      "h6": "29227.333335829",
+      "h24": "293009.613931001"
+     },
+     "reserve_in_usd": "893186.8827"
+    },
+    "relationships": {
+     "base_token": {
+      "data": {
+       "id": "solana_CpaAcEsGx2crfLE6W8Pk65EqmATXkDeLJXTfe4Qkpump",
+       "type": "token"
+      }
+     },
+     "quote_token": {
+      "data": {
+       "id": "solana_So11111111111111111111111111111111111111112",
+       "type": "token"
+      }
+     },
+     "dex": {
+      "data": {
+       "id": "pumpswap",
+       "type": "dex"
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?page=1",
+  "status": 429,
+  "ms": 16,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/pools/imG3UwuWh2YQPgu6TjV7UHAqtSEMDyWQ7ux8zqUG3JH/ohlcv/minute?aggregate=1&limit=30&currency=token",
+  "status": 429,
+  "ms": 17,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/pools/imG3UwuWh2YQPgu6TjV7UHAqtSEMDyWQ7ux8zqUG3JH/ohlcv/minute?aggregate=1&limit=1000&currency=usd",
+  "status": 429,
+  "ms": 21,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/tokens/GnFMf6JVRhAqPbA9r8yW16xycynKNkXfbaYbusLEpump/pools?page=1",
+  "status": 429,
+  "ms": 17,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.dexscreener.com/tokens/v1/solana/GnFMf6JVRhAqPbA9r8yW16xycynKNkXfbaYbusLEpump",
+  "status": 200,
+  "ms": 47,
+  "limites": {},
+  "taille": 1434,
+  "n": 1,
+  "exemple": [
+   {
+    "chainId": "solana",
+    "dexId": "pumpswap",
+    "url": "https://dexscreener.com/solana/img3uwuwh2yqpgu6tjv7uhaqtsemdywq7ux8zqug3jh",
+    "pairAddress": "imG3UwuWh2YQPgu6TjV7UHAqtSEMDyWQ7ux8zqUG3JH",
+    "baseToken": {
+     "address": "GnFMf6JVRhAqPbA9r8yW16xycynKNkXfbaYbusLEpump",
+     "name": "Z李REAL SUPER COIN",
+     "symbol": "ZReaL"
+    },
+    "quoteToken": {
+     "address": "So11111111111111111111111111111111111111112",
+     "name": "Wrapped SOL",
+     "symbol": "SOL"
+    },
+    "priceNative": "0.00003419",
+    "priceUsd": "0.002067",
+    "txns": {
+     "m5": {
+      "buys": 43,
+      "sells": 41
+     },
+     "h1": {
+      "buys": 409,
+      "sells": 412
+     },
+     "h6": {
+      "buys": 506,
+      "sells": 488
+     },
+     "h24": {
+      "buys": 616,
+      "sells": 620
+     }
+    },
+    "volume": {
+     "h24": 73762.73,
+     "h6": 52588.67,
+     "h1": 35683.66,
+     "m5": 3095.06
+    },
+    "priceChange": {
+     "m5": -9.58,
+     "h1": 7.14,
+     "h6": 28.36,
+     "h24": 85.06
+    },
+    "liquidity": {
+     "base": 29985788,
+     "quote": 1034.3574,
+     "usd": 124551.24
+    },
+    "fdv": 1364869,
+    "marketCap": 1364869,
+    "pairCreatedAt": 1768744716000,
+    "info": {
+     "imageUrl": "https://cdn.dexscreener.com/cms/images/a5cf0a79a385e688e85ffbbc680128469742db5c7d2e86ce33a8b67064ccb9f1?width=800&height=800&quality=95&format=auto",
+     "header": "https://cdn.dexscreener.com/cms/images/82757b6e2c832ca17fc38a452891555f3a78d9c0109ccd3432a5a434ba92ebe9?width=1500&height=500&quality=95&format=auto",
+     "openGraph": "https://cdn.dexscreener.com/token-images/og/solana/GnFMf6JVRhAqPbA9r8yW16xycynKNkXfbaYbusLEpump?timestamp=1798116000000",
+     "websites": [],
+     "socials": [
+      {
+       "url": "https://x.com/ShinjukuSokai",
+       "type": "twitter"
+      },
+      {
+       "url": "https://t.me/ZReaL2026",
+       "type": "telegram"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "url": "https://api.dexscreener.com/token-profiles/latest/v1",
+  "status": 200,
+  "ms": 17,
+  "limites": {},
+  "taille": 26376,
+  "n": 30,
+  "exemple": [
+   {
+    "url": "https://dexscreener.com/solana/g28gnkwb4ngs9fzcfcyy41wnn2m773hxaobmjyanstnk",
+    "chainId": "solana",
+    "tokenAddress": "G28GnkWB4ngs9fZCfcYy41wNn2M773hXaoBmJyanSTNK",
+    "icon": "https://cdn.dexscreener.com/cms/images/OoGvDJMbLxTkvK7Q?width=64&height=64&fit=crop&quality=95&format=auto",
+    "header": "https://cdn.dexscreener.com/cms/images/Hx1LGoVTmWI6dyA1?width=600&height=200&fit=crop&quality=95&format=auto",
+    "openGraph": "https://cdn.dexscreener.com/token-images/og/solana/G28GnkWB4ngs9fZCfcYy41wNn2M773hXaoBmJyanSTNK?timestamp=1798116000000",
+    "description": "",
+    "links": [
+     {
+      "label": "Website",
+      "url": "https://github.com/ZcashFoundation/Elections/blob/master/2018-Q2/General-Measures/Foundation_Mascot_ballot.md"
+     },
+     {
+      "type": "twitter",
+      "url": "https://x.com/genyrational/status/2136074058177380541"
+     }
+    ],
+    "cto": false
+   }
+  ]
+ },
+ {
+  "url": "https://api.dexscreener.com/token-boosts/latest/v1",
+  "status": 200,
+  "ms": 17,
+  "limites": {},
+  "taille": 17239,
+  "n": 24,
+  "exemple": [
+   {
+    "url": "https://dexscreener.com/solana/699k4kffvvbn3yfget8ugxlbrrvqt2udut1jlcckpump",
+    "chainId": "solana",
+    "tokenAddress": "699K4kfFvvbn3yFgEt8UgXLBRrvqT2udut1JLCcKpump",
+    "description": "ZecTerminal is the whole Zcash ecosystem in one terminal. Trade ZEC pairs, bridge native ZEC to and from 30+ chains, launch a Pumpfun coin with its own ZRC-20 rune on Zcash, run OTC deals through escrow, shield any asset into ZEC with the Vault, get paid privately, and trade perps from an untraceable account funded with shielded ZEC. $ZECT holders stake for ZEC rewards, and 50% of creator fees go to hourly buyback and burn.",
+    "icon": "GTn8q1c7Zfds0wWm",
+    "header": "https://cdn.dexscreener.com/cms/images/_A4mS8oc_nFn4AVT?width=900&height=300&fit=crop&quality=95&format=auto",
+    "openGraph": "https://cdn.dexscreener.com/token-images/og/solana/699K4kfFvvbn3yFgEt8UgXLBRrvqT2udut1JLCcKpump?timestamp=1798116000000",
+    "links": [
+     {
+      "url": "https://zecterminal.fun"
+     },
+     {
+      "url": "https://zecterminal.fun/zect"
+     },
+     {
+      "url": "https://zecterminal.fun/stake"
+     },
+     {
+      "url": "https://zecterminal.fun/perps"
+     },
+     {
+      "type": "twitter",
+      "url": "https://x.com/zecterminalfun"
+     }
+    ],
+    "totalAmount": 20,
+    "amount": 10
+   }
+  ]
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=2",
+  "status": 429,
+  "ms": 41,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=3",
+  "status": 429,
+  "ms": 14,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=4",
+  "status": 429,
+  "ms": 15,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=5",
+  "status": 429,
+  "ms": 15,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=6",
+  "status": 429,
+  "ms": 15,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=7",
+  "status": 429,
+  "ms": 15,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=8",
+  "status": 429,
+  "ms": 15,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=9",
+  "status": 429,
+  "ms": 14,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?duration=5m&page=10",
+  "status": 429,
+  "ms": 15,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/dexes/pump-fun/pools?sort=h24_volume_usd_desc&page=2",
+  "status": 429,
+  "ms": 14,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/dexes/pump-fun/pools?sort=h24_volume_usd_desc&page=3",
+  "status": 429,
+  "ms": 14,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/dexes/pump-fun/pools?sort=h24_volume_usd_desc&page=4",
+  "status": 429,
+  "ms": 15,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/dexes/pump-fun/pools?sort=h24_volume_usd_desc&page=5",
+  "status": 200,
+  "ms": 21,
+  "limites": {},
+  "taille": 31679,
+  "n": 20,
+  "exemple": []
+ },
+ {
+  "url": "https://api.geckoterminal.com/api/v2/networks/solana/dexes/pump-fun/pools?sort=h24_volume_usd_desc&page=6",
+  "status": 429,
+  "ms": 15,
+  "limites": {
+   "retry-after": "0"
+  },
+  "taille": 272,
+  "n": null,
+  "exemple": {
+   "status": {
+    "error_code": 429,
+    "error_message": "You've exceeded the Rate Limit. Please visit https://www.coingecko.com/en/api/pricing to subscribe to our API plans for higher rate limits and use the onchain endpoints: https://docs.coingecko.com/reference/endpoint-overview"
+   }
+  }
+ }
+]
