@@ -102,7 +102,7 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
         continue;
       }
       const gain = resultat(p.mise, s.entree, s.sortie.prix, s.sortie.raison);
-      const trade = { mint: p.mint, nom: p.nom, t: p.t, fin: s.sortie.t, entree: s.entree, sortie: s.sortie.prix, raison: s.sortie.raison, mise: p.mise, gain, haut: s.plusHaut / s.entree };
+      const trade = { mint: p.mint, pool: p.pool, nom: p.nom, t: p.t, fin: s.sortie.t, entree: s.entree, sortie: s.sortie.prix, raison: s.sortie.raison, mise: p.mise, gain, haut: s.plusHaut / s.entree };
       a.solde += gain;
       compter(a.bilan, (gain / p.mise) * 100);
       a.trades = [...a.trades, trade].sort((x, y) => x.fin - y.fin).slice(-TRADES_GARDES);
