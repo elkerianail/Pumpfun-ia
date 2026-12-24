@@ -19,6 +19,9 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
+      - name: Vérifier le robot
+        if: github.event_name != 'schedule'
+        run: node --test robot/tests.mjs
       - name: Ouvrir la branche des données
         run: |
           if git fetch --depth 1 origin donnees; then
@@ -27,10 +30,9 @@ jobs:
             git worktree add --detach donnees
             git -C donnees switch --orphan donnees
           fi
-      - name: Sonder les prix publics
-        run: node robot/sonde.mjs donnees
+      - name: Passage
+        run: node robot/passage.mjs donnees
       - name: Enregistrer
-        if: always()
         run: |
           cd donnees
           git config user.name "github-actions[bot]"

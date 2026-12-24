@@ -1,0 +1,202 @@
+// node --test robot/tests.mjs — aucun réseau : un faux marché dont on connaît la suite.
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
+import { eclaircir, passage } from "./passage.mjs";
+import { AGENTS, choix, DIPLOME, hasard, officielle, prixA, resultat, SORTIE, suivre, terrain } from "./regles.mjs";
+import { reserve } from "./sources.mjs";
+
+const T0 = 1_800_000_000, SOLUSD = 60;
+const pct = (r) => r * 100;
+
+/** Une réserve officielle dont la capitalisation vaut `x` fois celle du diplôme. */
+const jeton = (x = 2, plus = {}) => ({
+  mint: "Aaaapump", pool: "P", dex: "pumpswap", nom: "Test", ne: T0 - 3600, prix: 1e-6, sol: SOLUSD,
+  capi: DIPLOME.capi * x * SOLUSD, liq: DIPLOME.liq * Math.sqrt(x) * SOLUSD,
+  var: [5, 30, 40, 50, 60, 60], vol: [500, 5000, 9000, 9000, 9000, 9000], tx: Array(6).fill([200, 60, 100, 30]), ...plus,
+});
+const plat = (n, p = 1) => Array.from({ length: n }, (_, i) => [T0 + i * 60, p, p, p, p, 10]);
+
+test("seule la réserve créée par pump.fun au diplôme est jouée", () => {
+  assert.ok(officielle(jeton(1)) && officielle(jeton(20)));
+  assert.ok(!officielle(jeton(2, { liq: DIPLOME.liq * 0.2 * SOLUSD })), "réserve trop peu remplie pour ce prix");
+  assert.ok(!officielle(jeton(2, { dex: "pump-fun" })) && !officielle(jeton(2, { liq: 0 })) && !officielle(jeton(2, { sol: null })));
+  assert.ok(terrain(jeton(2), T0));
+  assert.ok(!terrain(jeton(2, { mint: "Aaaa" }), T0), "token qui ne vient pas de pump.fun");
+  assert.ok(!terrain(jeton(2, { ne: T0 - 90_000 }), T0) && !terrain(jeton(2, { vol: [0, 999, 0, 0, 0, 0] }), T0));
+  assert.ok(!terrain(jeton(500), T0) && !terrain(jeton(0.3), T0));
+});
+
+test("chaque agent suit sa règle", () => {
+  const [calme, elan, repli, foule, alea] = AGENTS;
+  const sans = jeton(2, { mint: "Apump", tx: Array(6).fill([200, 20, 100, 5]), var: [1, 2, 2, 2, 2, 2] });
+  const monte = jeton(2, { mint: "Bpump", tx: Array(6).fill([200, 90, 100, 80]), var: [3, 90, 90, 90, 90, 90] });
+  const rebond = jeton(2, { mint: "Cpump", tx: Array(6).fill([99, 90, 60, 55]), var: [12, 5, -10, -45, 0, 0] });
+  const foules = jeton(2, { mint: "Dpump", tx: Array(6).fill([999, 999, 700, 690]), var: [-3, -3, -3, -3, 0, 0] });
+  const tous = [sans, monte, rebond, foules];
+  assert.equal(choix(calme, tous, T0), sans);
+  assert.equal(choix(elan, tous, T0), monte);
+  assert.equal(choix(repli, tous, T0), rebond);
+  assert.equal(choix(foule, tous, T0), foules);
+  assert.equal(choix(elan, [sans, rebond], T0), null);
+  assert.equal(choix(alea, tous, T0), choix(alea, [...tous].reverse(), T0), "tirage reproductible");
+  const n = [0, 0, 0, 0];
+  for (let i = 0; i < 4000; i++) n[tous.indexOf(choix(alea, tous, T0 + i * 1800))]++;
+  assert.ok(n.every((k) => k > 850 && k < 1150), `tirage équitable : ${n}`);
+  assert.ok(hasard("a") !== hasard("b"));
+});
+
+test("achat une minute après la décision, stop avant objectif, sortie au bout de 6 heures", () => {
+  const b = plat(500);
+  assert.equal(suivre(b, T0, T0 + 100), null, "la minute de l'achat n'est pas finie");
+  b[1] = [T0 + 60, 1, 5, 0.1, 1.2, 10];
+  let s = suivre(b, T0, T0 + 7200);
+  assert.deepEqual([s.entree, s.sortie], [1.2, null], "la minute de l'achat ne déclenche rien");
+  b[30] = [T0 + 1800, 1, 9, 0.5, 9, 10];
+  s = suivre(b, T0, T0 + 7200);
+  assert.deepEqual([s.sortie.raison, s.sortie.t], ["stop", T0 + 1800], "stop et objectif dans la même minute");
+  b[30] = [T0 + 1800, 1, 9, 1, 1, 10];
+  assert.equal(suivre(b, T0, T0 + 7200).sortie, null, "une pointe isolée ne se vend pas");
+  b[30] = [T0 + 1800, 1, 3, 1, 2.6, 10];
+  s = suivre(b, T0, T0 + 7200);
+  assert.deepEqual([s.sortie.raison, s.sortie.prix], ["objectif", 2.4], "vendu à l'objectif, pas au plus haut");
+  assert.equal(suivre(b, T0, T0 + 1830).sortie, null, "la minute en cours n'est pas encore connue");
+  s = suivre(plat(500), T0, T0 + 30_000);
+  assert.deepEqual([s.sortie.raison, s.sortie.t], ["temps écoulé", T0 + 60 + SORTIE.dureeMaxH * 3600]);
+  s = suivre([[T0 - 600, 1, 1, 1, 0.7, 1], [T0 + 600, 0.1, 0.1, 0.1, 0.1, 1]], T0, T0 + 7200);
+  assert.deepEqual([s.entree, s.sortie.prix], [0.7, 0.1], "chute sans échange : vendu au prix trouvé, pas au stop");
+  assert.equal(prixA([[T0, 1, 1, 1, 1, 1]], T0 - 1), null);
+});
+
+test("les coûts sont comptés", () => {
+  const aller = pct(resultat(0.05, 1, 1, "temps écoulé") / 0.05);
+  assert.ok(aller < -5 && aller > -6, `aller-retour sans mouvement : ${aller}`);
+  assert.ok(resultat(0.05, 1, 0.65, "stop") < resultat(0.05, 1, 0.65, "temps écoulé"));
+  assert.ok(Math.abs(pct(resultat(0.05, 1, 2, "objectif") / 0.05) - 89.5) < 1);
+});
+
+test("lecture d'une réserve de GeckoTerminal", () => {
+  const p = {
+    attributes: { name: "TOTO / SOL", address: "P", pool_created_at: "2026-12-24T10:00:00Z", base_token_price_quote_token: "0.0000012", quote_token_price_usd: "60.5", fdv_usd: "72000", reserve_in_usd: "14000", price_change_percentage: { m5: "1.5" }, volume_usd: { m15: "1234" }, transactions: { m15: { buys: 9, sells: 3, buyers: 7, sellers: 2 } } },
+    relationships: { dex: { data: { id: "pumpswap" } }, base_token: { data: { id: "solana_Totopump" } }, quote_token: { data: { id: "solana_So11111111111111111111111111111111111111112" } } },
+  };
+  const x = reserve(p);
+  assert.deepEqual([x.mint, x.nom, x.prix, x.vol[1], x.tx[1][3], x.var[1]], ["Totopump", "TOTO", 0.0000012, 1234, 2, null]);
+  p.relationships.dex.data.id = "raydium";
+  assert.equal(reserve(p), null);
+});
+
+/** Faux marché : des tokens naissent sans arrêt, leur prix est fixé d'avance, minute par minute. */
+function marche({ panne = () => false, mouvement = 0.12 } = {}) {
+  const jetons = [];
+  for (let i = 0; i < 400; i++) {
+    const ne = T0 - 7200 + i * 600;
+    const b = [];
+    let p = 1e-6;
+    for (let m = 0; m < 1600; m++) {
+      const h = 1 + (hasard(`${i}-${m}`) - 0.5) * mouvement, f = p * h;
+      if (hasard(`v${i}-${m}`) > 0.3) b.push([ne + m * 60, p, Math.max(p, f) * 1.01, Math.min(p, f) * 0.99, f, 100]);
+      p = f;
+    }
+    jetons.push({ i, ne, b, mint: `M${i}pump`, pool: `R${i}` });
+  }
+  const etat = { t: T0 * 1000, demandes: [] };
+  const maintenant = () => Math.floor(etat.t / 1000);
+  const vifs = () => jetons.filter((j) => j.ne < maintenant() - 120 && maintenant() - j.ne < 5 * 3600);
+  const vue = (j) => {
+    const prix = prixA(j.b, maintenant()), x = prix / 1e-6;
+    return { ...jeton(Math.max(0.6, x)), mint: j.mint, pool: j.pool, nom: `T${j.i}`, ne: j.ne, prix, tx: Array(6).fill([200, 90, 60 + j.i, Math.round(hasard(`w${j.i}${maintenant()}`) * 60)]), var: [6, 30, 0, j.i % 3 ? -40 : 10, 0, 0] };
+  };
+  const source = {
+    async gecko(path) {
+      etat.t += 3000;
+      if (panne("gecko", maintenant())) return null;
+      const page = Number(path.match(/page=(\d+)/)[1]);
+      return { data: vifs().slice((page - 1) * 20, page * 20).map(vue) };
+    },
+    reserve: (x) => x,
+    async prix(mints) {
+      if (panne("prix", maintenant())) return new Map();
+      return new Map(mints.map((m) => { const j = jetons.find((k) => k.mint === m); return [m, [{ pool: j.pool, dex: "pumpswap", prix: prixA(j.b, maintenant()), liens: 1, boost: 0 }]]; }));
+    },
+    async bougies(pool, avant, combien) {
+      etat.t += 3000;
+      etat.demandes.push({ pool, avant, t: maintenant() });
+      if (panne("bougies", maintenant())) return null;
+      assert.ok(avant <= maintenant(), "le robot ne demande jamais le futur");
+      return jetons.find((j) => j.pool === pool).b.filter(([t]) => t <= avant).slice(-combien);
+    },
+  };
+  return { source, etat, jetons, maintenant };
+}
+
+async function jouer(n, options) {
+  const dossier = mkdtempSync(join(tmpdir(), "robot-"));
+  const m = marche(options);
+  const passes = [];
+  for (let k = 0; k < n; k++) {
+    m.etat.t = (T0 + k * 1800) * 1000;
+    passes.push(await passage(dossier, { source: m.source, horloge: () => m.etat.t }));
+  }
+  return { dossier, m, passes, etat: JSON.parse(readFileSync(join(dossier, "etat.json"), "utf8")) };
+}
+
+test("deux jours de passages : comptes justes, sans connaître le futur", async () => {
+  const { dossier, m, passes, etat } = await jouer(96);
+  const finis = passes.flatMap((p) => p.finis);
+  assert.ok(finis.length > 100, `${finis.length} trades finis`);
+  for (const { id } of AGENTS) {
+    const a = etat.agents[id], siens = finis.filter((t) => t.agent === id);
+    assert.ok(Math.abs(a.solde - 1 - siens.reduce((s, t) => s + t.gain, 0)) < 1e-9, "portefeuille = départ + gains");
+    assert.equal(a.bilan.n, siens.length);
+    assert.equal(a.bilan.gagnants, siens.filter((t) => t.gain > 0).length);
+    assert.ok(a.positions.length <= 10 && a.trades.length <= 80);
+    for (const t of siens) assert.ok(!siens.some((u) => u !== t && u.mint === t.mint && Math.abs(u.t - t.t) < 86_400), "jamais deux fois le même token dans la journée");
+  }
+  for (const p of passes) assert.equal(new Set(p.achats.map((x) => x.agent)).size, p.achats.length, "un achat par agent et par passage");
+  for (const t of finis) {
+    const j = m.jetons.find((k) => k.mint === t.mint);
+    assert.equal(t.entree, prixA(j.b, t.t + 60), "prix d'achat : une minute après la décision");
+    const s = suivre(j.b, t.t, t.t + 30_000);
+    assert.deepEqual([s.sortie.t, s.sortie.prix, s.sortie.raison], [t.fin, t.sortie, t.raison], "même résultat que la courbe complète");
+  }
+  assert.ok(etat.marche.n > 100, "le marché entier est mesuré");
+  assert.equal(etat.courbe.length, 96);
+  assert.equal(etat.courbe[0].length, AGENTS.length + 1);
+  const jour = new Date(T0 * 1000).toISOString().slice(0, 10);
+  const un = JSON.parse(gunzipSync(readFileSync(join(dossier, "courbes", jour, readdirSync(join(dossier, "courbes", jour))[0]))));
+  assert.ok(un[0].bougies.b.length > 100 && un[0].bougies.b[0].length === 6);
+  assert.ok(statSync(join(dossier, "etat.json")).size < 200_000, `état : ${statSync(join(dossier, "etat.json")).size} octets`);
+  assert.ok(etat.attente < 100);
+});
+
+test("sources en panne : rien ne se perd, rien ne s'invente", async () => {
+  const debut = T0 + 6 * 1800, fin = T0 + 20 * 1800;
+  const { etat, passes } = await jouer(60, { panne: (quoi, t) => t >= debut && t < fin && (quoi !== "prix" || t > debut + 7200) });
+  const temoin = passes[10];
+  assert.equal(temoin.pages, 0);
+  assert.equal(temoin.achats.length, 0);
+  assert.equal(temoin.finis.length, 0);
+  const finis = passes.flatMap((p) => p.finis);
+  assert.ok(finis.length > 40);
+  assert.equal(AGENTS.reduce((s, { id }) => s + etat.agents[id].ecartes, 0), 0, "une panne de 7 heures ne fait perdre aucun trade");
+  for (const { id } of AGENTS) assert.ok(Number.isFinite(etat.agents[id].valeur));
+});
+
+test("jamais plus de 10 positions, même quand rien ne se vend", async () => {
+  const { passes, etat } = await jouer(24, { mouvement: 0 });
+  assert.ok(passes.every((p) => AGENTS.every(({ id }) => p.etat.agents[id].positions.length <= 10)));
+  assert.equal(Math.max(...AGENTS.map(({ id }) => etat.agents[id].positions.length)), 10);
+  assert.ok(AGENTS.every(({ id }) => etat.agents[id].trades.every((t) => t.raison === "temps écoulé" && t.gain < 0)));
+});
+
+test("courbe allégée après une semaine", () => {
+  let c = [];
+  for (let k = 0; k < 48 * 30; k++) c = eclaircir([...c, [T0 + k * 1800, k]], T0 + k * 1800);
+  assert.ok(c.length > 336 && c.length < 480, `${c.length} points pour 30 jours`);
+  assert.equal(c[0][1], 0);
+  for (let i = 1; i < c.length; i++) assert.ok(c[i][0] > c[i - 1][0] && c[i][0] - c[i - 1][0] <= 6 * 3600 + 1800);
+});

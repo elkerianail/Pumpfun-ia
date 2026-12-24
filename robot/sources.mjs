@@ -68,25 +68,21 @@ export async function bougies(pool, avant, combien, finAvant) {
   return Array.isArray(list) ? list.map((x) => x.map(Number)).sort((x, y) => x[0] - y[0]) : null;
 }
 
-/** Prix actuels de DexScreener, 30 tokens par demande : la réserve la plus liquide de chacun. */
+/** Prix actuels de DexScreener, 30 tokens par demande. Rend, par token, toutes ses réserves pump.fun cotées en SOL. */
 export async function prix(mints) {
   const out = new Map();
   for (let i = 0; i < mints.length; i += 30) {
     try {
       const list = await json(`${DS}/tokens/v1/solana/${mints.slice(i, i + 30).join(",")}`);
       usage.ds++;
-      if (Array.isArray(list)) {
-        for (const p of list) {
-          const mint = p.baseToken?.address, liq = Number(p.liquidity?.usd ?? 0);
-          if (!mint || p.quoteToken?.address !== SOL) continue;
-          const old = out.get(mint);
-          if (old && old.liq > liq) continue;
-          out.set(mint, {
-            prix: nombre(p.priceNative), liq, dex: p.dexId, pool: p.pairAddress, capi: nombre(p.fdv), ne: Math.round((p.pairCreatedAt ?? 0) / 1000),
-            liens: (p.info?.websites?.length ?? 0) + (p.info?.socials?.length ?? 0), boost: p.boosts?.active ?? 0,
-            tx5: [p.txns?.m5?.buys ?? 0, p.txns?.m5?.sells ?? 0], tx60: [p.txns?.h1?.buys ?? 0, p.txns?.h1?.sells ?? 0], var60: nombre(p.priceChange?.h1),
-          });
-        }
+      for (const p of Array.isArray(list) ? list : []) {
+        const mint = p.baseToken?.address;
+        if (!mint || p.quoteToken?.address !== SOL || (p.dexId !== "pumpfun" && p.dexId !== "pumpswap")) continue;
+        const one = {
+          pool: p.pairAddress, dex: p.dexId === "pumpfun" ? "pump-fun" : "pumpswap", prix: nombre(p.priceNative), liq: nombre(p.liquidity?.usd), capi: nombre(p.fdv),
+          liens: (p.info?.websites?.length ?? 0) + (p.info?.socials?.length ?? 0), boost: p.boosts?.active ?? 0,
+        };
+        out.set(mint, [...(out.get(mint) ?? []), one]);
       }
     } catch (e) {
       usage.erreurs.push(`prix : ${e.message}`);
