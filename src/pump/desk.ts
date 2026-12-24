@@ -75,6 +75,8 @@ export class Desk {
       rpc: this.rpc,
       stream: this.stream,
       ...(o.creationCheckMs ? { checkEveryMs: o.creationCheckMs } : {}),
+      // Retrouvé plus tard, un token a déjà vécu sans nous : tous ses trades seraient à payer, et l'achat serait trop tard.
+      maxAgeMs: 10_000,
       onNew: (signature, live) => {
         if (live) this.births.set(signature, live);
         if (this.births.size > 200) this.births.delete(this.births.keys().next().value!);

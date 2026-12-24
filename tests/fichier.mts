@@ -15,7 +15,7 @@ const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePat
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, locale: "fr-FR" });
 const errors: string[] = [];
 page.on("pageerror", (e: any) => errors.push(String(e)));
-await page.goto(`http://127.0.0.1:${(site.address() as AddressInfo).port}/`, { waitUntil: "domcontentloaded" });
+await page.goto(`http://127.0.0.1:${(site.address() as AddressInfo).port}/#direct`, { waitUntil: "domcontentloaded" });
 await page.waitForSelector("#solde .gros");
 assert.equal(await page.$('[data-do="envoyer"]'), null, "rien à envoyer en démonstration");
 

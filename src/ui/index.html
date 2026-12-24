@@ -27,12 +27,16 @@
   </button>
 </header>
 <main id="contenu" tabindex="-1">
-  <section id="v-direct" class="vue">
+  <section id="v-robot" class="vue">
+    <div class="ciel"><div id="course"></div></div>
+    <div id="c-robot" class="page"><p class="libre" id="attente">Chargement…</p></div>
+  </section>
+  <section id="v-direct" class="vue" hidden>
     <div class="ciel">
       <div id="solde"></div>
       <canvas id="piste" role="img" aria-label="Montagne russe : chaque wagon est un token qui monte la courbe de prix de pump.fun"></canvas>
     </div>
-    <div id="c-direct" class="page"><p class="libre" id="attente">Chargement…</p></div>
+    <div id="c-direct" class="page"></div>
   </section>
   <section id="v-tokens" class="vue" hidden><div id="c-tokens" class="page"></div></section>
   <section id="v-journal" class="vue" hidden><div id="c-journal" class="page"></div></section>
@@ -40,6 +44,7 @@
   <section id="v-fiabilite" class="vue" hidden><div id="c-fiabilite" class="page"></div></section>
 </main>
 <nav id="onglets" aria-label="Écrans">
+  <a href="#robot" id="o-robot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14v10H5zM12 9V5M9 19v2M15 19v2M2.500 12.500v3M21.500 12.500v3M9.500 13v1.500M14.500 13v1.500"/><circle cx="12" cy="3.800" r="1.200"/></svg>Robot</a>
   <a href="#direct" id="o-direct"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19c7 0 9-1 12-6s4-8 8-8M7 19v2M12 16.5V21M17 9v12"/></svg>Direct</a>
   <a href="#tokens" id="o-tokens"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v3.2a1.8 1.8 0 0 0 0 3.6V17H3v-3.2a1.8 1.8 0 0 0 0-3.6zM14 7v2M14 11v2M14 15v2"/></svg>Tokens</a>
   <a href="#journal" id="o-journal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h3"/></svg>Journal</a>

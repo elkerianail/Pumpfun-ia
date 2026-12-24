@@ -90,7 +90,10 @@ const noSecret = async (where: string) => {
 };
 
 step("premier lancement : démonstration");
+await context.route(/githubusercontent|dexscreener|geckoterminal/, (r: any) => r.abort()); // le robot a son propre essai
 await page.goto(url, { waitUntil: "domcontentloaded" });
+await until("le robot d'abord", async () => /GitHub est injoignable/.test(await text("#c-robot")), 5000);
+await page.click("#o-direct");
 await page.waitForSelector("#solde .gros");
 assert.equal(await text("#etat"), "Démo");
 
@@ -169,6 +172,9 @@ await page.reload({ waitUntil: "domcontentloaded" });
 await until("reprise après rechargement", async () => (await text("#etat")) === "En direct", 15_000);
 await page.waitForTimeout(1500);
 console.log("   avant :", before, "| après :", await text("#c-journal .o2 h2"));
+await page.goto("about:blank");
+await page.goto(url, { waitUntil: "domcontentloaded" });
+await until("mesure en cours : l'app s'ouvre dessus, pas sur le robot", async () => (await text("#etat")) === "En direct" && (await page.evaluate(() => !document.getElementById("v-direct")!.hidden)), 15_000);
 await noSecret("après rechargement");
 
 step("preuve et copie");

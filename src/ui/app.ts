@@ -13,13 +13,14 @@ import { LIMITS } from "../pump/screen";
 import { LineChart } from "./chart";
 import { demoStart } from "./demoStart";
 import { ago, arrow, clock, day, esc, guided, lasting, many, morph, num, pct, signed, sol, spark, spct, ssol } from "./dom";
+import { RobotView } from "./robot";
 import { Track, type Car, type Drop } from "./track";
 import { tokenRows, workbook, type Cell } from "./xlsx";
 
 declare const __VERSION__: string;
-const VIEWS = ["direct", "tokens", "journal", "labo", "fiabilite"] as const;
+const VIEWS = ["robot", "direct", "tokens", "journal", "labo", "fiabilite"] as const;
 type View = (typeof VIEWS)[number];
-type Sheet = { kind: "token"; mint: string } | { kind: "reglages" } | { kind: "activite" } | null;
+type Sheet = { kind: "token"; mint: string } | { kind: "agent"; id: string } | { kind: "jeton"; id: string } | { kind: "reglages" } | { kind: "activite" } | null;
 
 interface Settings {
   mode: "demo" | "reel";
@@ -47,7 +48,9 @@ class App {
   private engine: Engine | null = null;
   private market: DemoMarket | null = null;
   private recordings: Recording[] = [];
-  private view: View = "direct";
+  private view: View = "robot";
+  /** Premier écran : le robot, ou la mesure de l'appareil si elle est en cours. */
+  private home: View = caged ? "direct" : "robot";
   private sheet: Sheet = null;
   private filter: Outcome | "tous" | "en cours" = "tous";
   private search = "";
@@ -58,6 +61,7 @@ class App {
   private confirmErase = false;
   private track: Track | null = null;
   private readonly charts = new Map<string, LineChart>();
+  private readonly robot = new RobotView(this.store, () => this.paint(true));
   private lock: WakeLockSentinel | null = null;
   /** Le téléphone a refusé de garder l'écran allumé. */
   private dim = false;
@@ -71,6 +75,8 @@ class App {
     this.settings = { ...this.settings, ...(await this.store.get<Settings>("settings").catch(() => undefined)) };
     this.draft = structuredClone(this.settings.rules);
     this.rpcUrl = (await this.store.get<string>("rpc").catch(() => "")) ?? "";
+    if (this.settings.mode === "reel" && this.rpcUrl && (await this.store.get<boolean>("active").catch(() => false))) this.home = "direct";
+    if (!caged) await this.robot.wake();
     this.route();
     addEventListener("hashchange", () => this.route());
     document.addEventListener("click", (e) => this.click(e));
@@ -193,7 +199,7 @@ class App {
 
   private route(): void {
     const wanted = location.hash.slice(1) as View;
-    this.view = VIEWS.includes(wanted) ? wanted : "direct";
+    this.view = VIEWS.includes(wanted) ? wanted : this.home;
     for (const v of VIEWS) {
       $(`v-${v}`).hidden = v !== this.view;
       v === this.view ? $(`o-${v}`).setAttribute("aria-current", "page") : $(`o-${v}`).removeAttribute("aria-current");
@@ -224,6 +230,12 @@ class App {
       reglages: () => this.open({ kind: "reglages" }),
       activite: () => this.open({ kind: "activite" }),
       token: () => this.open({ kind: "token", mint: id }),
+      agent: () => this.open({ kind: "agent", id }),
+      deplier: () => this.robot.unfold(id),
+      jeton: () => {
+        this.open({ kind: "jeton", id });
+        this.robot.openToken(id);
+      },
       fermer: () => $<HTMLDialogElement>("feuille").close(),
       vendre: () => {
         this.engine?.sell(id);
@@ -448,6 +460,11 @@ class App {
     this.lastVersion = e?.version ?? -1;
     if (this.settings.mode === "reel" && e?.running && now - this.lastSave > 20_000) void this.save();
     this.status();
+    if (this.view === "robot") {
+      if (!caged && !document.hidden) this.robot.tick(now);
+      morph($("course"), this.robot.race(now));
+      morph($("c-robot"), this.robot.html(now, caged ? CAGE : ""));
+    }
     if (this.view === "direct") this.direct(now);
     if (this.view === "tokens") morph($("c-tokens"), this.tokensHtml(now));
     if (this.view === "journal") this.journal();
@@ -460,7 +477,8 @@ class App {
     const e = this.engine;
     const healthy = e?.desk.stream.healthy ?? false;
     const [css, text] =
-      this.settings.mode === "demo" ? ["demo", "Démo"]
+      this.view === "robot" && !caged ? this.robot.status(Date.now())
+      : this.settings.mode === "demo" ? ["demo", "Démo"]
       : !e?.running ? ["", "À l'arrêt"]
       : e.stopping ? ["", "Arrêt en cours"]
       : healthy ? ["ok", "En direct"] : ["non", "Reconnexion"];
@@ -782,6 +800,12 @@ class App {
   private paintSheet(now: number): void {
     const s = this.sheet!;
     if (s.kind === "reglages") return morph($("fiche"), this.settingsHtml());
+    if (s.kind === "agent" || s.kind === "jeton") {
+      morph($("fiche"), s.kind === "agent" ? this.robot.agentHtml(s.id, now, head) : this.robot.tokenHtml(s.id, now, head));
+      const data = s.kind === "agent" ? this.robot.state?.agents[s.id] && this.robot.agentChart(s.id) : this.robot.tokenChart(s.id);
+      if (data) this.chart("fiche-prix")?.set(data);
+      return;
+    }
     if (s.kind === "activite") {
       return morph($("fiche"), `${head("Toute l'activité")}<section><ul class="liste">${(this.engine?.notes ?? []).slice(0, 120).map((n) => `<li class="controle" style="padding:9px 0"><span>${n.tone ? arrow(n.tone === "bien" ? 1 : -1) : ""}${esc(n.text)}</span><small>${n.who}, ${ago(n.at, now)}</small></li>`).join("") || `<li class="libre">Rien pour l'instant.</li>`}</ul></section>`);
     }
