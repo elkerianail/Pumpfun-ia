@@ -23,10 +23,9 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
     mkdirSync(dirname(join(dossier, nom)), { recursive: true });
     writeFileSync(join(dossier, nom), contenu);
   };
-  const [ancien, souvenirs] = [lire("etat.json"), lire("memoire.json")];
-  const suite = ancien?.version === VERSION;
-  const etat = suite ? ancien : { version: VERSION, depuis: secondes(), agents: {}, marche: { ...bilanVide(), ecartes: 0 }, courbe: [], passages: [], releves: 0 };
-  const memoire = suite && souvenirs ? souvenirs : { vus: {}, attente: [] };
+  const ancien = lire("etat.json");
+  const etat = ancien?.version === VERSION ? ancien : { version: VERSION, depuis: secondes(), agents: {}, marche: { ...bilanVide(), ecartes: 0 }, courbe: [], passages: [], releves: 0 };
+  const memoire = lire("memoire.json") ?? { vus: {}, attente: [] };
   for (const { id } of AGENTS) etat.agents[id] ??= { solde: PORTEFEUILLE.depart, valeur: PORTEFEUILLE.depart, positions: [], trades: [], bilan: bilanVide(), ecartes: 0 };
 
   // 1. Les tokens dont on parle en ce moment.
@@ -132,7 +131,9 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
     if (memoire.vus[x.mint]) continue;
     memoire.vus[x.mint] = now;
     memoire.attente.push({ t: now, mint: x.mint, pool: x.pool });
-    if (horloge() < fin) x.echanges = await source.echanges(x.pool, fin);
+    // Tous les échanges, puis les vrais : sous 10 $, ce sont surtout des robots qui gonflent l'activité.
+    if (horloge() < fin) x.echanges = await source.echanges(x.pool, 0, fin);
+    if (horloge() < fin) x.gros = await source.echanges(x.pool, 10, fin);
   }
   for (const [mint, t] of Object.entries(memoire.vus)) if (now - t > 3 * JOUR) delete memoire.vus[mint];
 

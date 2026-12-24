@@ -15,14 +15,20 @@ const acheteurs = (x) => x.tx[1]?.[2] ?? 0;
 const vendeurs = (x) => part(x.tx[1]?.[3] ?? 0, acheteurs(x));
 
 /**
- * Règles figées le 24 décembre 2026, avant le premier trade. Les changer remet leurs résultats à zéro : changer `version`.
+ * Règles figées le 24 décembre 2026, avant le premier trade compté. Les changer remet les résultats à zéro : changer VERSION.
  * `veut` : le token remplit les conditions. `note` : à conditions remplies, le mieux noté est acheté.
+ *
+ * Le favori vient d'une étude de 1 962 tokens diplômés de juin 2026 (jeu de données ian05012/solana-memecoin-dataset), avec
+ * la même façon de vendre et 5,6 % de coûts. Un achat par token, moyenne par trade et marge à 95 % :
+ *   au plus 0,15 vendeur par acheteur, token d'au moins 4 minutes : +4,9 % [−0,8 ; +10,7], 379 trades, positif dans les trois périodes ;
+ *   entre 0,2 et 0,5 vendeur par acheteur : −15,1 %, 1 349 trades. Tous les tokens : −11,3 %.
+ * Aucun autre signe n'y gagnait : les trois agents suivants sont là pour essayer autre chose, sans promesse.
  */
-export const VERSION = 2;
+export const VERSION = 3;
 export const AGENTS = [
   {
-    id: "calme", nom: "Peu de vendeurs", texte: "Beaucoup d'acheteurs, très peu de vendeurs depuis 15 minutes.",
-    veut: (x) => acheteurs(x) >= 40 && vendeurs(x) <= 0.5 && capi(x) >= 1, note: (x) => -vendeurs(x),
+    id: "sans-vendeurs", nom: "Sans vendeurs", texte: "Beaucoup d'acheteurs et presque aucun vendeur depuis 15 minutes. Le favori : la seule règle qui gagnait sur 1 962 tokens de juin. Il achète rarement.",
+    veut: (x, now) => acheteurs(x) >= 40 && vendeurs(x) <= 0.15 && now - x.ne >= 240, note: (x) => -vendeurs(x),
   },
   {
     id: "elan", nom: "Élan", texte: "Le token qui monte le plus vite depuis 15 minutes, et qui monte encore.",
@@ -57,7 +63,7 @@ export const terrain = (x, now) => x.officielle === true && x.dex === "pumpswap"
 export function choix(agent, tokens, now) {
   let mieux = null, note = -Infinity;
   for (const x of tokens) {
-    if (!agent.veut(x)) continue;
+    if (!agent.veut(x, now)) continue;
     const n = agent.note(x, now);
     if (n > note) [mieux, note] = [x, n];
   }

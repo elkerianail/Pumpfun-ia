@@ -29,13 +29,15 @@ test("seuls les vrais diplômés de pump.fun sont joués", () => {
 });
 
 test("chaque agent suit sa règle", () => {
-  const [calme, elan, repli, foule, alea] = AGENTS;
+  const [favori, elan, repli, foule, alea] = AGENTS;
   const sans = jeton(2, { mint: "Apump", tx: Array(6).fill([200, 20, 100, 5]), var: [1, 2, 2, 2, 2, 2] });
   const monte = jeton(2, { mint: "Bpump", tx: Array(6).fill([200, 90, 100, 80]), var: [3, 90, 90, 90, 90, 90] });
   const rebond = jeton(2, { mint: "Cpump", tx: Array(6).fill([99, 90, 60, 55]), var: [12, 5, -10, -45, 0, 0] });
   const foules = jeton(2, { mint: "Dpump", tx: Array(6).fill([999, 999, 700, 690]), var: [-3, -3, -3, -3, 0, 0] });
   const tous = [sans, monte, rebond, foules];
-  assert.equal(choix(calme, tous, T0), sans);
+  assert.equal(choix(favori, tous, T0), sans);
+  assert.equal(choix(favori, [jeton(2, { tx: Array(6).fill([200, 60, 100, 16]) }), monte], T0), null, "trop de vendeurs");
+  assert.equal(choix(favori, [{ ...sans, ne: T0 - 200 }], T0), null, "trop jeune");
   assert.equal(choix(elan, tous, T0), monte);
   assert.equal(choix(repli, tous, T0), rebond);
   assert.equal(choix(foule, tous, T0), foules);
@@ -108,9 +110,9 @@ test("réserve officielle et derniers échanges, lus dans les réponses de Gecko
     const o = await officielles(["A", "B", "C"], Date.now() + 60_000);
     assert.deepEqual([...o], [["A", "RA"], ["B", null]], "un token sans renseignement n'est pas joué");
     const t = Date.parse("2026-12-24T13:00:10Z") / 1000;
-    assert.deepEqual(await echanges("RA", Date.now() + 60_000), [[t, 0.5, 0], [t + 40, -12.35, 1]]);
+    assert.deepEqual(await echanges("RA", 10, Date.now() + 60_000), [[t, 0.5, 0], [t + 40, -12.35, 1]]);
     assert.equal(usage.gt, 2);
-    assert.ok(demandes[0].endsWith("/tokens/multi/A,B,C"));
+    assert.ok(demandes[0].endsWith("/tokens/multi/A,B,C") && demandes[1].endsWith("/pools/RA/trades?trade_volume_in_usd_greater_than=10"));
   } finally {
     globalThis.fetch = vrai;
   }

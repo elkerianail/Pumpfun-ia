@@ -85,15 +85,15 @@ export async function relire(pools, finAvant) {
   return out;
 }
 
-/** Les 300 derniers échanges, du plus ancien au plus récent : [heure, montant en dollars (négatif pour une vente), numéro du wallet]. */
-export async function echanges(pool, finAvant) {
-  const r = await gecko(`/pools/${pool}/trades`, finAvant);
+/** Les 300 derniers échanges d'au moins `usd` dollars, du plus ancien au plus récent : [heure, montant en dollars (négatif pour une vente), numéro du wallet]. */
+export async function echanges(pool, usd, finAvant) {
+  const r = await gecko(`/pools/${pool}/trades?trade_volume_in_usd_greater_than=${usd}`, finAvant);
   if (!Array.isArray(r?.data)) return null;
   const wallets = new Map();
   return r.data.map(({ attributes: a }) => a).reverse().map((a) => {
     if (!wallets.has(a.tx_from_address)) wallets.set(a.tx_from_address, wallets.size);
-    const usd = Number(Number(a.volume_in_usd).toPrecision(4));
-    return [Math.round(Date.parse(a.block_timestamp) / 1000), a.kind === "sell" ? -usd : usd, wallets.get(a.tx_from_address)];
+    const montant = Number(Number(a.volume_in_usd).toPrecision(4));
+    return [Math.round(Date.parse(a.block_timestamp) / 1000), a.kind === "sell" ? -montant : montant, wallets.get(a.tx_from_address)];
   });
 }
 

@@ -16,7 +16,7 @@ Toutes les 30 minutes environ :
 
 | Agent | Ce qu'il achète |
 | --- | --- |
-| Peu de vendeurs | Beaucoup d'acheteurs, très peu de vendeurs depuis 15 minutes |
+| Sans vendeurs | Beaucoup d'acheteurs et presque aucun vendeur depuis 15 minutes (au plus 0,15 par acheteur) |
 | Élan | Le token qui monte le plus vite, et qui monte encore |
 | Repli | Une forte baisse sur une heure, puis un prix qui repart |
 | Foule | Le token qui attire le plus d'acheteurs différents |
@@ -27,7 +27,12 @@ Tous vendent de la même façon : +100 %, −35 %, ou au bout de 6 heures. Mise 
 
 Coûts comptés : 1,25 % de frais et 1 % de glissement à l'achat comme à la vente (3 % sur un stop), 0,0003 SOL de priorité par transaction, achat une minute après la décision.
 
-Les règles sont figées le 24 décembre 2026, avant le premier trade. Les changer remet les compteurs à zéro.
+Les règles sont figées le 24 décembre 2026, avant le premier trade compté. Les changer remet les compteurs à zéro.
+
+**Sans vendeurs** est le favori. Sur 1 962 tokens diplômés de juin 2026, avec les mêmes coûts et la même façon de vendre, c'est la seule
+règle qui gagnait : +4,9 % par trade en moyenne, avec une marge d'erreur de −0,8 % à +10,7 %. Acheter tous les tokens perdait 11,3 % par
+trade. Rien ne dit que ce qui marchait en juin marche encore : c'est ce que le robot mesure. Les trois agents suivants essaient autre
+chose, sans promesse.
 
 ## L'arrêter
 
@@ -36,5 +41,6 @@ Onglet **Actions** → **Robot** → menu **…** → **Disable workflow**.
 ## Sources des prix
 
 Données de [GeckoTerminal](https://www.geckoterminal.com) et de [DexScreener](https://dexscreener.com), publiques et gratuites.
+Tokens de juin : [ian05012/solana-memecoin-dataset](https://github.com/ian05012/solana-memecoin-dataset).
 
 Ceci n'est pas un conseil financier. Un résultat fictif ne garantit rien avec de l'argent réel.
