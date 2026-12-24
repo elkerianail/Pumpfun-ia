@@ -126,7 +126,7 @@ export class RobotView {
       const x = 50 + (r.gain / wide) * 44;
       const n = s.agents[r.id]!;
       return `<li data-k="${r.id}"><button type="button" data-do="agent" data-id="${r.id}"${r.id === CHANCE ? ` class="sort"` : ""}>
-        <span class="qui"><b>${esc(r.nom)}</b><small>${n.bilan.n ? many(n.bilan.n, "trade fini", "trades finis") : many(n.positions.length, "position")}</small></span><strong class="n">${arrow(r.gain)}${spct(r.gain)}</strong>
+        <span class="qui"><b>${esc(r.nom)}</b><small>${n.bilan.n ? many(n.bilan.n, "trade fini", "trades finis") : n.positions.length ? many(n.positions.length, "position") : "guette un token"}</small></span><strong class="n">${arrow(r.gain)}${spct(r.gain)}</strong>
         <span class="voie"><svg viewBox="0 0 34 20" aria-hidden="true" style="left:${x.toFixed(1)}%">${WAGON}</svg></span></button></li>`;
     };
     return `<h2>La course des ${NUMBERS[rows.length] ?? rows.length} agents</h2>
@@ -166,7 +166,7 @@ export class RobotView {
       ${s.terrain?.length ? `<section class="o5"><h2>Les vrais tokens du moment</h2><p class="note">Diplômés de pump.fun depuis moins de 3 jours, et très échangés en ce moment. Le robot choisit parmi eux.</p>${this.list("tokens", s.terrain.map((t) => this.tokenRow(t, now)), (n) => `Voir les ${n} tokens`)}</section>` : ""}</div>
       <section class="plein o9"><h2>Comment il joue</h2>
         <ul class="agents">${s.regles.agents.map((a) => `<li><b>${esc(a.nom)}.</b> ${esc(a.texte)}</li>`).join("")}</ul>
-        <p class="note">Tous achètent au plus un token par passage, avec ${pct(s.regles.portefeuille.misePct)} de leur solde, et vendent de la même façon. Sont comptés : ${pct(s.regles.couts.fraisPct, 2)} de frais et ${pct(s.regles.couts.glissementPct)} de glissement par sens, et une minute de retard à l'achat. Ce sont des règles fixes, pas une IA. Elles ont été écrites avant le premier trade.</p>
+        <p class="note">Tous achètent au plus un token par passage, avec ${pct(s.regles.portefeuille.misePct)} de leur solde, et vendent de la même façon. Sont comptés : ${pct(s.regles.couts.fraisPct, 2)} de frais et ${pct(s.regles.couts.glissementPct)} de glissement par sens, et une minute de retard à l'achat. Ce sont des règles fixes, pas une IA. Elles ont été écrites avant le premier trade, et le hasard sert de juge : un agent qui ne fait pas mieux ne sait rien.</p>
         <p class="note">Il tourne sur GitHub, sans ton téléphone ni ta clé. Pour l'arrêter : <a href="${REPO}/actions/workflows/robot.yml" target="_blank" rel="noopener">page du robot</a>, menu «\u00a0…\u00a0», «\u00a0Disable workflow\u00a0». Prix fournis par <a href="https://www.geckoterminal.com" target="_blank" rel="noopener">GeckoTerminal</a> et <a href="https://dexscreener.com" target="_blank" rel="noopener">DexScreener</a>.</p></section>`;
   }
 
