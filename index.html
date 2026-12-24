@@ -1643,6 +1643,7 @@ var TradeFeed = class {
     const r = await this.o.rpc.call("getAccountInfo", params, this.callOptions(token));
     if (!r.ok || !r.value) return `courbe non lue : ${describe(r)}`;
     this.setCurve(token, base64Decode(r.value.data[0]), r.slot ?? 0);
+    token.refreshedAt = Date.now();
     return "";
   }
   /** Lit une transaction, en attendant qu'elle soit confirmée si besoin. */
@@ -1720,6 +1721,8 @@ var TradeFeed = class {
       listed: /* @__PURE__ */ new Set(),
       trades: /* @__PURE__ */ new Map(),
       state: null,
+      stale: false,
+      refreshedAt: 0,
       liveFrom: null,
       inTime: false,
       judged: false,
@@ -1733,7 +1736,9 @@ var TradeFeed = class {
       onAccount: (data, slot) => this.setCurve(token, data, slot),
       // Après une coupure, le compte n'est renvoyé qu'au prochain trade : on demande le prix actuel.
       onAccountActive: () => {
-        if (token.priceLinks++ > 0 && token.priority < 2) void this.refreshCurve(token.mint);
+        if (token.priceLinks++ === 0) return;
+        token.stale = true;
+        if (token.priority < 2) void this.refreshCurve(token.mint);
       }
     });
   }
@@ -1792,16 +1797,17 @@ var TradeFeed = class {
     let reason = "";
     if (effort === "tout") reason = await this.readAll(token, deadline);
     else {
-      let hole = this.hole(token);
+      const look = () => this.fresh(token) ? this.hole(token) : { reason: "état de la courbe à relire", breaks: [] };
+      let hole = look();
       for (let i = 0; hole && i < 3 && this.o.stream?.healthy && token.liveFrom !== null; i++) {
         await sleep(this.o.secondLookMs ?? 250);
-        hole = this.hole(token);
+        hole = look();
       }
       if (hole) reason = effort === "gratuit" ? hole.reason : await this.mend(token, deadline, o.maxReads ?? this.maxPaidReads);
     }
     const paid = token.paidReads - before;
     this.facts.reads += paid;
-    if (effort !== "tout") this.facts[reason ? "lost" : paid > 0 ? "mended" : "free"]++;
+    if (effort === "trous") this.facts[reason ? "lost" : paid > 0 ? "mended" : "free"]++;
     if (!reason) token.checkpoint = token.newest;
     const trades = [...token.trades.values()];
     return {
@@ -1820,6 +1826,14 @@ var TradeFeed = class {
     return !token || token.priceOnly || await this.list(token) ? null : this.coverage(token);
   }
   // -------------------------------------------------------------- interne
+  /** L'état connu de la courbe est tenu à jour par l'abonnement, sans trou depuis qu'il a été reçu. */
+  fresh(token) {
+    return token.state !== null && !token.stale && this.o.stream?.tracks(token.curve) === true;
+  }
+  /** À jour en direct, ou relu à l'instant. */
+  current(token) {
+    return this.fresh(token) || Date.now() - token.refreshedAt < 1500;
+  }
   /** null : les trades connus s'enchaînent de la création jusqu'à l'état réel de la courbe. */
   hole(token) {
     const trades = [...token.trades.values()];
@@ -1836,19 +1850,19 @@ var TradeFeed = class {
   }
   /** Cherche les trades manquants en lisant le moins de transactions possible. Rend un motif s'il reste un trou. */
   async mend(token, deadline, maxReads) {
-    if (!token.state || !this.o.stream?.healthy) {
-      const why = await within(this.refreshCurve(token.mint), deadline, "courbe lue trop lentement");
-      if (why) return why;
-      if (!this.hole(token)) return "";
-    }
     const budget = { left: maxReads };
     for (let lists = 0; ; lists++) {
+      if (!this.current(token)) {
+        const why2 = await within(this.refreshCurve(token.mint), deadline, "courbe lue trop lentement");
+        if (why2) return why2;
+      }
+      if (!this.hole(token)) return "";
       const why = await within(this.list(token), deadline, "liste des trades trop lente");
       if (why) return why;
       const reason = await this.fill(token, deadline, maxReads, budget);
-      if (!reason || lists === 2 || budget.left <= 0 || Date.now() + 1500 > deadline) return reason;
-      await sleep(1e3);
-      if (!this.hole(token)) return "";
+      if (!reason && this.current(token)) return "";
+      if (lists === 3 || budget.left <= 0 || Date.now() + 1500 > deadline) return reason || "coupure pendant la lecture";
+      if (reason) await sleep(1e3);
     }
   }
   /** Lit ce qui manque dans la liste reçue. */
@@ -2006,6 +2020,7 @@ var TradeFeed = class {
     const value = decodeBondingCurve(data);
     if (!value || token.state && token.state.slot > slot) return;
     token.state = { value, slot };
+    token.stale = false;
     this.notify(() => this.o.onCurve?.(token.mint, value, slot));
   }
   notify(callback) {
@@ -2472,6 +2487,13 @@ var CreditMeter = class {
     else this.state.minutes.push([minute, credits]);
     while (this.state.minutes[0][0] <= minute - 60) this.state.minutes.shift();
     this.state.total += credits;
+    const date = new Date(now).toDateString();
+    if (this.state.today?.date !== date) this.state.today = { date, used: 0 };
+    this.state.today.used += credits;
+  }
+  usedToday(now = Date.now()) {
+    const { today } = this.state;
+    return today?.date === new Date(now).toDateString() ? today.used : 0;
   }
   addBytes(bytes2, now = Date.now()) {
     this.add(bytes2 * CREDITS_PER_BYTE, now);
@@ -2489,6 +2511,7 @@ var CreditMeter = class {
     if (priority === 0) return null;
     if (this.state.total >= this.caps.total) return "plafond total de crédits atteint";
     const share = priority === 2 ? 0.8 : 1;
+    if (this.caps.perDay && this.usedToday(now) >= this.caps.perDay) return "budget de crédits du jour atteint";
     return this.lastHour(now) >= this.caps.perHour * share ? "plafond horaire de crédits atteint" : null;
   }
 };
@@ -2496,7 +2519,7 @@ var OutcomeCounter = class {
   state;
   /** Une mesure enregistrée par une ancienne version n'a pas tous les compteurs. */
   constructor(saved) {
-    this.state = { excluded: {}, killedAtCreation: {}, killedOnFlow: {}, blind: {}, passed: 0, ignored: 0, quiet: 0, ...saved };
+    this.state = { excluded: {}, killedAtCreation: {}, killedOnFlow: {}, blind: {}, passed: 0, ignored: 0, quiet: 0, studied: 0, ...saved };
   }
   add(v) {
     if (v.kind === "excluded") bump(this.state.excluded, v.reason);
@@ -2515,11 +2538,28 @@ var OutcomeCounter = class {
   get needed() {
     return total(this.state.blind) + total(this.state.killedOnFlow) + this.state.passed;
   }
+  /** Tokens refusés dès leur création. */
+  get killedEarly() {
+    return total(this.state.killedAtCreation);
+  }
   /** De 0 à 1, ou null s'il n'y a encore aucun token à juger. */
   get blindRate() {
     return this.needed === 0 ? null : total(this.state.blind) / this.needed;
   }
 };
+function refill(live, saved) {
+  const now = live;
+  const old = saved ?? {};
+  for (const key of Object.keys(now)) {
+    const [a, b] = [now[key], old[key]];
+    if (a instanceof Map) {
+      a.clear();
+      if (b instanceof Map) b.forEach((value, k) => a.set(k, value));
+    } else if (Array.isArray(a)) a.forEach((_, i) => a[i] = Array.isArray(b) ? Number(b[i] ?? 0) : 0);
+    else if (typeof a === "number") now[key] = typeof b === "number" ? b : 0;
+    else if (a && typeof a === "object") refill(a, b);
+  }
+}
 function family(reason) {
   return reason.replace(/(HTTP |code )?-?\d+(?:[.,]\d+)?/g, (text, code) => code ? text : "N");
 }
@@ -2698,6 +2738,8 @@ var SolanaStream = class {
     prix: { messages: 0, bytes: 0 }
   };
   watches = /* @__PURE__ */ new Map();
+  /** Comptes suivis sur la connexion actuelle : leur dernier état reçu est à jour. */
+  tracked = /* @__PURE__ */ new Set();
   pending = /* @__PURE__ */ new Map();
   routes = /* @__PURE__ */ new Map();
   constructor(o) {
@@ -2713,6 +2755,7 @@ var SolanaStream = class {
       onOpen: () => {
         this.pending.clear();
         this.routes.clear();
+        this.tracked.clear();
         this.subscribe({ kind: "slot", address: "" });
         for (const [address, handlers] of this.watches) this.subscribeAll(address, handlers);
       },
@@ -2724,6 +2767,10 @@ var SolanaStream = class {
     const { open, lastMessageAt } = this.socket.status();
     return open && Date.now() - (lastMessageAt ?? 0) < 5e3;
   }
+  /** Vrai : aucun changement de ce compte ne peut passer inaperçu en ce moment. */
+  tracks(address) {
+    return this.healthy && this.tracked.has(address);
+  }
   watch(address, handlers) {
     const known = this.watches.has(address);
     this.watches.set(address, handlers);
@@ -2731,6 +2778,7 @@ var SolanaStream = class {
   }
   unwatch(address) {
     if (!this.watches.delete(address)) return;
+    this.tracked.delete(address);
     for (const [subscription, route] of this.routes) {
       if (route.address === address) this.unsubscribe(route.kind, subscription);
     }
@@ -2802,7 +2850,10 @@ var SolanaStream = class {
     }
     this.routes.set(m.result, route);
     if (route.kind === "logs") watch?.onActive?.(this.slot);
-    if (route.kind === "account") watch?.onAccountActive?.();
+    if (route.kind === "account") {
+      this.tracked.add(route.address);
+      watch?.onAccountActive?.();
+    }
   }
 };
 function websocketUrl(rpcUrl) {
@@ -2905,13 +2956,20 @@ var Desk = class {
       saved?.credits ?? { total: 0, minutes: this.credits.state.minutes }
     );
     Object.assign(this.feed.checks, saved?.checks ?? { ok: 0, mismatch: 0, examples: [] });
+    refill(this.counters(), saved?.counters);
+  }
+  /** L'app est souvent rouverte juste avant de copier le rapport : ces compteurs doivent survivre. */
+  counters() {
+    const { facts, sources, logs } = this.feed;
+    return { facts, sources, logs, traffic: this.stream.traffic };
   }
   saveMeasure() {
     return structuredClone({
       uptime: this.uptime.state,
       outcomes: this.outcomes.state,
       credits: this.credits.state,
-      checks: { ...this.feed.checks }
+      checks: { ...this.feed.checks },
+      counters: this.counters()
     });
   }
   /** Prévient à chaque nouveau token, une seule fois. Rend la fonction de désabonnement. */
@@ -3331,13 +3389,13 @@ function wants(s, rules) {
 var RECORD_MS = 36e4;
 var SLOT_MS2 = 400;
 var KEEP = 400;
+var RECORD_MAX = 60;
 var ASLEEP_MS = 5e3;
 var WORTH = 35;
 var Engine = class {
   constructor(o) {
     this.o = o;
     this.rules = o.saved?.rules ?? o.rules;
-    this.target = o.creditsPerHour ?? 0;
     this.startedAt = o.saved?.startedAt ?? Date.now();
     this.trader = new Trader(
       this.rules,
@@ -3374,11 +3432,12 @@ var Engine = class {
       ...o.connect ? { connect: o.connect } : {},
       ...o.fetchFn ? { fetchFn: o.fetchFn } : {},
       ...o.rps ? { rps: o.rps } : {},
-      ...this.target ? { caps: { perHour: this.target * 3, total: 9e5 } } : {},
+      ...o.creditsPerDay ? { caps: { perHour: o.creditsPerDay / 2, perDay: o.creditsPerDay, total: 9e5 } } : {},
       onTrade: (mint, trade) => this.onTrade(mint, trade),
       onCurve: (mint, state, slot) => this.onCurve(mint, state, slot)
     });
     this.desk.startMeasure(o.saved?.measure);
+    if (!o.saved && o.today) this.desk.credits.state.today = { ...o.today };
     this.desk.onNew((signature) => {
       this.welcome(signature).catch((error) => this.note("gardien", `erreur interne : ${message(error)}`, "mal", ""));
     });
@@ -3399,6 +3458,8 @@ var Engine = class {
   stopping = false;
   /** Part des nouveaux tokens suivis. Ils sont tirés au hasard, donc la mesure reste juste. */
   share = 1;
+  /** Part des tokens refusés ou en mode Mayhem suivis pour le labo seulement, avec les crédits en trop. */
+  study = { refused: 0, mayhem: 0 };
   byMint = /* @__PURE__ */ new Map();
   recorded = /* @__PURE__ */ new Set();
   refused = /* @__PURE__ */ new Set();
@@ -3406,18 +3467,16 @@ var Engine = class {
   lastStep = 0;
   lastRefresh = 0;
   lastPace = 0;
-  liveSince = 0;
-  target;
-  /** Crédits et heures de marche au dernier changement de rythme. */
-  base = { credits: 0, hours: 0 };
+  /** Octets reçus et heures de marche à l'ouverture de l'app. */
+  base = { bytes: 0, hours: 0 };
   onStopped = null;
   get running() {
     return this.timer !== null;
   }
   start() {
     if (this.timer) return;
-    this.lastStep = this.liveSince = Date.now();
-    this.rebase();
+    this.lastStep = Date.now();
+    this.base = { bytes: this.fixedBytes(), hours: this.desk.uptime.state.activeMs / 36e5 };
     this.pace(this.lastStep);
     this.desk.start();
     this.timer = setInterval(() => this.step(), 250);
@@ -3437,16 +3496,10 @@ var Engine = class {
     this.onStopped?.();
     this.onStopped = null;
   }
-  /** Change le rythme en cours de route. Les règles, elles, ne bougent pas. */
-  setCreditsPerHour(target) {
-    this.target = target;
-    this.desk.credits.caps.perHour = target * 3;
-    this.rebase();
-    if (this.timer) this.pace(Date.now());
-    this.version++;
-  }
-  rebase() {
-    this.base = { credits: this.desk.credits.state.total, hours: this.desk.uptime.state.activeMs / 36e5 };
+  /** Annonces et battement de cœur : reçus quel que soit le nombre de tokens suivis. */
+  fixedBytes() {
+    const { battement, créations } = this.desk.stream.traffic;
+    return battement.bytes + créations.bytes;
   }
   sell(mint) {
     this.trader.sell(mint, "vente manuelle", Date.now());
@@ -3471,7 +3524,9 @@ var Engine = class {
     if (this.stopping) return;
     const quick = this.desk.sort(signature);
     const costly = !quick || quick.verdict.kind === "follow";
-    if (costly && (hash01(signature) >= this.share || this.desk.credits.budget(1) !== null)) {
+    const luck = hash01(signature);
+    const broke = this.desk.credits.budget(1) !== null;
+    if (costly && (luck >= this.share || broke)) {
       this.desk.outcomes.add({ kind: "ignored" });
       this.version++;
       return;
@@ -3501,7 +3556,9 @@ var Engine = class {
       grouped: 0,
       priceOnly: false,
       early: false,
-      asked: false
+      asked: false,
+      sealed: false,
+      study: ""
     };
     this.candidates.unshift(c);
     if (this.candidates.length > KEEP) this.candidates.length = KEEP;
@@ -3515,11 +3572,23 @@ var Engine = class {
       c.wallets.set(create.user, 0).set(create.creator, 0);
     } else c.name = "Création non lue";
     this.note("éclaireur", `${c.symbol} vient d'être créé`, "", c.mint);
-    if (verdict.kind !== "follow" || !creation.ok) return this.settle(c, verdict);
+    if (verdict.kind !== "follow" || !creation.ok) {
+      if (creation.ok && !broke) c.study = this.studyOf(verdict, luck);
+      if (creation.ok && c.study) {
+        this.desk.outcomes.state.studied++;
+        this.byMint.set(c.mint, c);
+        this.desk.feed.follow(creation, { priority: 2 });
+      }
+      return this.settle(c, verdict);
+    }
     c.stage = "observation";
     this.byMint.set(c.mint, c);
     this.desk.feed.follow(creation);
     this.version++;
+  }
+  studyOf(verdict, luck) {
+    if (verdict.kind === "kill") return luck < this.study.refused ? verdict.rule : "";
+    return verdict.kind === "excluded" && verdict.reason === "Mayhem" && luck < this.study.mayhem ? "Mayhem" : "";
   }
   onTrade(mint, trade) {
     const c = this.byMint.get(mint);
@@ -3541,7 +3610,9 @@ var Engine = class {
     this.version++;
     if (who === 0 || !trade.isBuy || trade.slot !== c.slot0 || c.stage !== "observation") return;
     c.grouped += Number(trade.tokenAmount) / Number(c.creation.create.tokenTotalSupply) * 100;
-    if (c.grouped > LIMITS.bundle) this.settle(c, { kind: "kill", stage: "flow", rule: "achats groupés", reason: `achats groupés : ${pct3(c.grouped)}` });
+    if (c.grouped <= LIMITS.bundle) return;
+    if (this.o.creditsPerDay) c.study = "achats groupés";
+    this.settle(c, { kind: "kill", stage: "flow", rule: "achats groupés", reason: `achats groupés : ${pct3(c.grouped)}` });
   }
   /** Dans « prix seul », chaque changement de la courbe devient un point de la courbe de prix. */
   trace(c, slot) {
@@ -3571,7 +3642,7 @@ var Engine = class {
     if (deaf) {
       for (const p of this.trader.state.positions) this.trader.blind(p.mint, elapsed);
       for (const c of this.byMint.values()) {
-        if (c.recording) c.holeMs += elapsed;
+        if (c.priceOnly) c.holeMs += elapsed;
         if (asleep && c.stage === "observation") c.reason = "app en pause pendant la fenêtre d'achat";
       }
     }
@@ -3589,27 +3660,41 @@ var Engine = class {
     this.sellAll(now);
     if (this.trader.state.positions.length === 0) this.halt();
   }
-  /** Ce qu'un token suivi coûte, et combien il en naît : la part à suivre s'en déduit. */
+  /**
+   * Répartit les crédits du jour. Chaque heure prend un tiers de ce qui reste : vite si la mesure dure peu,
+   * de plus en plus lentement ensuite, sans jamais dépasser. Les tokens achetables passent d'abord ; avec ce
+   * qui reste, le labo suit aussi des tokens refusés et des tokens Mayhem, pour juger ces filtres.
+   */
   pace(now) {
     this.lastPace = now;
-    const { target } = this;
-    if (!target) return;
-    const { credits, outcomes, uptime, stream } = this.desk;
+    const daily = this.o.creditsPerDay;
+    if (!daily) return;
+    const { credits, outcomes, uptime } = this.desk;
+    const { state } = outcomes;
     const hours = uptime.state.activeMs / 36e5;
-    const live = (now - this.liveSince) / 36e5;
-    const { battement, créations } = stream.traffic;
-    const fixed = 60 + (live > 0.03 ? (battement.bytes + créations.bytes) * 2 / 1e5 / live : 350);
-    const each = (Math.max(0, credits.state.total - fixed * hours) + 120) / (outcomes.followed + 10);
-    const born = (outcomes.followed + outcomes.state.ignored + 48) / (hours + 0.1);
-    const ahead = (target * (hours - this.base.hours) - (credits.state.total - this.base.credits)) / target;
-    const room = target - fixed + clamp(ahead * 4, -0.6, 0.6) * target;
-    this.share = clamp(room / (each * born), 0.02, 1);
+    const live = hours - this.base.hours;
+    const fixed = 60 + (live > 0.03 ? (this.fixedBytes() - this.base.bytes) * 2 / 1e5 / live : 350);
+    const each = (Math.max(0, credits.state.total - fixed * hours) + 120) / (outcomes.followed + state.studied + 10);
+    let room = Math.max(0, (daily - credits.usedToday(now)) / 3 - fixed);
+    const take = (n, guess, most) => {
+      const cost = each * (n + guess / 10) / (hours + 0.1);
+      const share = clamp(room / cost, 0, most);
+      room -= share * cost;
+      return share;
+    };
+    this.share = take(outcomes.followed + state.ignored, 600, 1);
+    this.study.refused = take(outcomes.killedEarly, 250, 1);
+    this.study.mayhem = take(state.excluded.Mayhem ?? 0, 1500, 0.25);
   }
   review(c, now) {
     const age = now - c.bornAt;
     if (c.recording && age > RECORD_MS) return this.archive(c);
-    this.lighten(c, age);
-    if (c.stage !== "observation") return;
+    if (c.stage !== "observation") {
+      if (c.sealed || c.stage === "vérification") return;
+      if (c.study) c.best = Math.max(c.best, signalAt(c.ticks, age).score);
+      if (age > this.rules.entry.untilS * 1e3) this.seal(c);
+      return;
+    }
     c.signal = signalAt(c.ticks, age);
     c.best = Math.max(c.best, c.signal.score);
     const { fromS, untilS, minScore } = this.rules.entry;
@@ -3646,6 +3731,8 @@ var Engine = class {
     let verdict = screenFlow(v);
     const first = creation && screenCreation(creation);
     if (first && first.kind !== "follow") verdict = first;
+    if (verdict.kind === "kill" && this.o.creditsPerDay) c.study = verdict.rule;
+    if (!buy) this.priceOnly(c);
     if (verdict.kind !== "pass") return this.settle(c, verdict);
     const now = Date.now();
     if (buy && !this.stopping) {
@@ -3661,11 +3748,27 @@ var Engine = class {
     feed.setPriority(c.mint, 0);
     this.version++;
   }
-  /** Après la fenêtre d'achat, seul le prix compte. Avant, le labo a besoin de chaque trade pour essayer d'autres règles. */
-  lighten(c, age) {
-    if (c.priceOnly || c.stage === "observation" || c.stage === "vérification" || age < this.rules.entry.untilS * 1e3) return;
-    c.priceOnly = true;
+  /**
+   * Fin de la fenêtre d'achat d'un token déjà jugé : le labo avait besoin de chaque trade pour essayer d'autres
+   * règles. Leur suite est contrôlée une dernière fois, puis seul le prix compte.
+   */
+  seal(c) {
+    c.sealed = true;
+    if (c.study && c.best < WORTH) return this.drop(c);
+    void this.desk.feed.verify(c.mint, c.study ? { effort: "gratuit" } : { deadlineMs: 15e3, maxReads: 20 }).then((v) => v.complete, () => false).then((complete) => {
+      if (!complete) c.holeMs = Infinity;
+      if (!complete && c.study) this.drop(c);
+      else this.priceOnly(c);
+    });
+  }
+  priceOnly(c) {
+    c.sealed = c.priceOnly = true;
     this.desk.feed.priceOnly(c.mint);
+  }
+  drop(c) {
+    c.recording = false;
+    this.byMint.delete(c.mint);
+    this.desk.feed.unfollow(c.mint);
   }
   settle(c, verdict) {
     this.desk.outcomes.add(verdict);
@@ -3690,16 +3793,10 @@ var Engine = class {
     this.counts[outcome]++;
     this.version++;
     if (!c.mint) return;
-    const useful = outcome === "sans signal" && c.best >= WORTH || outcome === "acheté" || outcome === "raté";
-    if (useful && this.byMint.has(c.mint) && !this.stopping && this.recording < 40) {
-      c.recording = true;
-      this.desk.feed.setPriority(c.mint, 2);
-      this.lighten(c, c.doneAt - c.bornAt);
-    } else if (useful) this.archive(c);
-    else {
-      this.byMint.delete(c.mint);
-      this.desk.feed.unfollow(c.mint);
-    }
+    const useful = c.study !== "" || outcome === "sans signal" && c.best >= WORTH || outcome === "acheté" || outcome === "raté";
+    if (!useful || !this.byMint.has(c.mint) || this.stopping || this.recording >= RECORD_MAX) return this.drop(c);
+    c.recording = true;
+    this.desk.feed.setPriority(c.mint, 2);
   }
   get recording() {
     let n = 0;
@@ -3707,14 +3804,12 @@ var Engine = class {
     return n;
   }
   archive(c) {
-    c.recording = false;
     const robots = this.desk.feed.robots(c.mint);
-    this.byMint.delete(c.mint);
-    this.desk.feed.unfollow(c.mint);
+    this.drop(c);
     if (this.recorded.has(c.mint)) return;
     this.recorded.add(c.mint);
     if (c.holeMs > 5e3) return;
-    this.o.onRecording?.({ mint: c.mint, symbol: c.symbol, name: c.name, createdAt: c.bornAt, ticks: c.ticks, allowed: true, host: hostOf(c.creation?.create.uri ?? ""), robots });
+    this.o.onRecording?.({ mint: c.mint, symbol: c.symbol, name: c.name, createdAt: c.bornAt, ticks: c.ticks, allowed: c.study === "", ...c.study ? { study: c.study } : {}, host: hostOf(c.creation?.create.uri ?? ""), robots });
   }
   note(who, text, tone, mint) {
     this.notes.unshift({ at: Date.now(), who, text, tone, mint });
@@ -3862,10 +3957,6 @@ function unpack(p) {
   const { data: _, ...rest } = p;
   return { ...rest, ticks };
 }
-function linesOf(list2) {
-  const short = (x) => Number(x.toPrecision(9));
-  return list2.map((r) => JSON.stringify([r.mint, r.symbol, r.createdAt, r.host ?? "", r.robots ?? [], r.ticks.flatMap((k) => [Math.round(k.t), short(k.vSol), short(k.vTokens), short(k.side * k.sol), k.who])])).join("\n");
-}
 function wait(r) {
   return new Promise((resolve2, reject) => {
     r.onsuccess = () => resolve2(r.result);
@@ -4005,13 +4096,13 @@ var LineChart = class {
     for (const s of d.series) {
       const p = s.points[nearest(s.points, x)];
       if (!p) continue;
-      const row = document.createElement("p");
+      const row2 = document.createElement("p");
       const key = document.createElement("i");
       key.style.background = `var(--${s.color})`;
       const value = document.createElement("b");
       value.textContent = d.y(p[1]);
-      row.append(key, value, ` ${s.name}`);
-      tip.append(row);
+      row2.append(key, value, ` ${s.name}`);
+      tip.append(row2);
     }
     tip.hidden = false;
     const wide = tip.offsetWidth;
@@ -4085,6 +4176,7 @@ function demoStart(rules, now) {
         blind: { "N transaction(s) non lue(s) sur N : lecture trop lente": 11 },
         ignored: 1260,
         quiet: 655,
+        studied: 0,
         passed: recordings.length
       },
       credits: { total: 24260, minutes: Array.from({ length: 60 }, (_, i) => [minute - 59 + i, 14 + rnd() * 13]) },
@@ -4614,14 +4706,71 @@ function crc32(data) {
   return ~c >>> 0;
 }
 
+// src/ui/xlsx.ts
+var TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+var HEAD = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+`;
+var MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+var LINKS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+var PACKAGE = "http://schemas.openxmlformats.org/package/2006";
+var CELL_MAX = 32e3;
+async function workbook(sheets) {
+  const list2 = sheets.map((s, i) => ({ ...s, id: i + 1 }));
+  const blob = await zip([
+    {
+      name: "[Content_Types].xml",
+      text: `${HEAD}<Types xmlns="${PACKAGE}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${TYPE}.main+xml"/>${list2.map((s) => `<Override PartName="/xl/worksheets/sheet${s.id}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`
+    },
+    { name: "_rels/.rels", text: `${HEAD}<Relationships xmlns="${PACKAGE}/relationships"><Relationship Id="rId1" Type="${LINKS}/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+    {
+      name: "xl/workbook.xml",
+      text: `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${LINKS}"><sheets>${list2.map((s) => `<sheet name="${escape(s.name)}" sheetId="${s.id}" r:id="rId${s.id}"/>`).join("")}</sheets></workbook>`
+    },
+    {
+      name: "xl/_rels/workbook.xml.rels",
+      text: `${HEAD}<Relationships xmlns="${PACKAGE}/relationships">${list2.map((s) => `<Relationship Id="rId${s.id}" Type="${LINKS}/worksheet" Target="worksheets/sheet${s.id}.xml"/>`).join("")}</Relationships>`
+    },
+    ...list2.map((s) => ({ name: `xl/worksheets/sheet${s.id}.xml`, text: `${HEAD}<worksheet xmlns="${MAIN}"><sheetData>${s.rows.map(row).join("")}</sheetData></worksheet>` }))
+  ]);
+  return new Blob([blob], { type: TYPE });
+}
+var row = (cells) => `<row>${cells.map(cell).join("")}</row>`;
+function cell(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? `<c><v>${value}</v></c>` : "<c/>";
+  if (!value) return "<c/>";
+  return `<c t="inlineStr"><is><t xml:space="preserve">${escape(value.slice(0, CELL_MAX))}</t></is></c>`;
+}
+function escape(text) {
+  return text.replace(/[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function tokenRows(list2) {
+  const short = (x) => Number(x.toPrecision(9));
+  return [
+    ["mint", "symbole", "créé (ms)", "achetable", "filtre", "hébergeur", "robots", "points", "courbe : t, SOL, tokens, ±SOL, wallet"],
+    ...list2.map((r) => {
+      const curve = r.ticks.map((k) => [Math.round(k.t), short(k.vSol), short(k.vTokens), short(k.side * k.sol), k.who].join(" ")).join(";");
+      return [
+        r.mint,
+        r.symbol,
+        r.createdAt,
+        r.allowed ? 1 : 0,
+        r.study ?? "",
+        r.host ?? "",
+        (r.robots ?? []).join(" "),
+        r.ticks.length,
+        ...curve.match(new RegExp(`[^]{1,${CELL_MAX}}`, "g")) ?? []
+      ];
+    })
+  ];
+}
+
 // src/ui/app.ts
 var VIEWS = ["direct", "tokens", "journal", "labo", "fiabilite"];
 var DAILY_CREDITS = 31200;
-var creditsPerHour = (hours) => Math.round(DAILY_CREDITS / hours);
 var $ = (id) => document.getElementById(id);
 var caged = window.top !== window.self || /claude/i.test(location.hostname);
 var CAPITAL = 1;
-var FRESH = { mode: "demo", rules: RULES_B, awake: true, trials: 0, hours: 8 };
+var FRESH = { mode: "demo", rules: RULES_B, awake: true, trials: 0 };
 var App = class {
   store = new Store();
   settings = { ...FRESH };
@@ -4696,7 +4845,7 @@ var App = class {
       rpcUrl: "https://demo.invalid/",
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.3",
+      version: "1.4",
       saved,
       past,
       connect: this.market.connect,
@@ -4709,15 +4858,17 @@ var App = class {
     this.lab = null;
   }
   startReal(saved) {
+    const today = this.settings.mode === "reel" ? this.engine?.desk.credits.state.today : void 0;
     this.shutdown();
     this.settings.mode = "reel";
     this.engine = new Engine({
       rpcUrl: this.rpcUrl,
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.3",
+      version: "1.4",
       ...saved ? { saved } : {},
-      creditsPerHour: creditsPerHour(this.settings.hours),
+      creditsPerDay: DAILY_CREDITS,
+      ...today ? { today } : {},
       onRecording: (r) => this.recorded(r),
       onSave: () => void this.save()
     });
@@ -4738,7 +4889,7 @@ var App = class {
     this.recordings = await this.store.recordings().catch(() => []);
     const run = await this.store.get("run").catch(() => void 0);
     if (run && await this.store.get("active").catch(() => false)) this.startReal(run);
-    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.3", saved: run });
+    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.4", saved: run });
   }
   shutdown() {
     this.engine?.halt();
@@ -4815,11 +4966,6 @@ var App = class {
       passer: () => {
         this.goReal();
         this.open({ kind: "reglages" });
-      },
-      rythme: () => {
-        this.settings.hours = Number(id);
-        if (this.settings.mode === "reel") this.engine?.setCreditsPerHour(creditsPerHour(this.settings.hours));
-        void this.save();
       },
       demarrer: () => this.startMeasure(),
       arreter: () => this.stopMeasure(),
@@ -4903,12 +5049,12 @@ var App = class {
   /** Rapport, trades et courbes enregistrées, dans un seul fichier à joindre à une conversation. */
   async send() {
     const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 16).replace(/[T:]/g, "-");
-    const blob = await zip([
-      { name: "rapport.txt", text: this.report() },
-      { name: "trades.csv", text: this.csv() },
-      { name: "tokens.jsonl", text: linesOf(this.recordings) }
+    const blob = await workbook([
+      { name: "rapport", rows: this.report().split("\n").map((line2) => [line2]) },
+      { name: "trades", rows: this.tradeRows() },
+      { name: "tokens", rows: tokenRows(this.recordings) }
     ]);
-    const file = new File([blob], `pumpfun-desk-${stamp}.zip`, { type: "application/zip" });
+    const file = new File([blob], `pumpfun-desk-${stamp}.xlsx`, { type: blob.type });
     if (navigator.canShare?.({ files: [file] })) {
       try {
         return await navigator.share({ files: [file] });
@@ -5272,18 +5418,16 @@ var App = class {
     const blind = (desk.outcomes.blindRate ?? 1) * 100;
     const started = s.count + s.dropped;
     const lost = started ? s.dropped / started * 100 : 0;
-    const { hours: planned } = this.settings;
-    const ceiling = Math.floor(1e6 / 30 / planned);
     const { free, mended } = desk.feed.facts;
     const born = desk.outcomes.followed + desk.outcomes.state.ignored;
-    const perHour = desk.credits.perActiveHour(desk.uptime.state.activeMs);
+    const spent = desk.credits.usedToday(now);
     const { ok, mismatch } = desk.feed.checks;
     const first = [
       crit("Tokens actifs vérifiés", num(needed), "au moins 200", needed / 200, needed >= 200),
       crit("Tokens illisibles", needed ? pct4(blind, 1) : "–", `moins de ${pct4(10)}`, needed ? 1 - blind / 100 : 0, needed > 0 && blind < 10),
       crit("Trades recoupés sans écart", mismatch ? many(mismatch, "écart") : num(ok), "au moins 20", ok / 20, ok >= 20 && mismatch === 0),
       crit("Trades écartés, app en pause", started ? pct4(lost) : "–", `moins de ${pct4(10)}`, started ? 1 - lost / 100 : 0, started > 0 && lost < 10),
-      crit("Crédits Helius par heure", num(perHour), `moins de ${num(ceiling)}`, perHour ? Math.min(1, ceiling / perHour) : 0, perHour > 0 && perHour < ceiling)
+      crit("Crédits Helius aujourd'hui", num(spent), "moins de 33 000", Math.min(1, 33e3 / Math.max(1, spent)), spent < 33e3)
     ];
     const solid = first.every((c) => c.ok);
     const hours = desk.uptime.state.activeMs / 36e5;
@@ -5300,7 +5444,7 @@ var App = class {
         <ol class="etapes">${steps.map((x, i) => `<li class="${i < here ? "fait" : i === here ? "ici" : ""}"><span class="rond">${i + 1}</span><h3>${x.name}</h3><ul class="criteres">${x.html}</ul></li>`).join("")}</ol></section></div>
       <div class="col"><section class="o2"><h2>Connexion</h2><div>${desk.sockets().map((k) => `<p class="lien"><b class="${k.open ? "ok" : ""}"><i></i>${k.name === "pumpportal" ? "PumpPortal" : k.name === "helius" ? "Helius" : "Solana"} ${k.open ? "connecté" : "coupé"}</b><span>${many(k.messages, "message")}, ${many(k.cuts.length, "coupure")}${k.cuts.length ? `. Dernière à ${clock(k.cuts[k.cuts.length - 1].at)} : code ${k.cuts[k.cuts.length - 1].code ?? "aucun"}, ${esc(k.cuts[k.cuts.length - 1].reason)}` : ""}</span></p>`).join("")}
         <p class="lien"><b class="${desk.rpc.throttled ? "" : "ok"}"><i></i>${many(desk.rpc.counts.ok, "lecture réussie", "lectures réussies")}</b><span>${desk.rpc.throttled ? `${desk.rpc.throttled} refus pour excès de vitesse` : "Aucun refus pour excès de vitesse"}. ${many(desk.feed.sources.logs, "transaction lue", "transactions lues")} gratuitement, ${num(desk.feed.sources.rpc)} avec des crédits.</span></p>
-        <p class="lien"><b class="ok"><i></i>${born ? `${pct4(desk.outcomes.followed / born * 100)} des nouveaux tokens suivis` : "Suivi des nouveaux tokens"}</b><span>Tirés au hasard, pour tenir ${planned} h par jour avec les crédits gratuits d'Helius. ${many(free, "vérification gratuite", "vérifications gratuites")}, ${num(mended)} avec des crédits.</span></p></div></section>
+        <p class="lien"><b class="ok"><i></i>${born ? `${pct4(desk.outcomes.followed / born * 100)} des nouveaux tokens suivis` : "Suivi des nouveaux tokens"}</b><span>Tirés au hasard, pour ne jamais dépasser les crédits gratuits d'Helius. ${many(free, "vérification gratuite", "vérifications gratuites")}, ${num(mended)} avec des crédits.</span></p></div></section>
       ${this.toolsHtml()}</div>`;
   }
   /** Contrôles à la demande : la preuve n'a besoin que de la clé, le diagnostic d'une mesure en cours. En tête de page dès qu'il y a un résultat. */
@@ -5399,8 +5543,6 @@ var App = class {
         <input class="champ" id="cle" type="password" placeholder="Clé Helius" autocomplete="off" autocapitalize="off" spellcheck="false">
         <div class="rang"><button class="bouton petit" type="button" data-do="tester">${this.rpcUrl ? "Tester la connexion" : "Enregistrer et tester"}</button>${this.rpcUrl ? `<button class="bouton leger petit" type="button" data-do="oublier">Oublier la clé</button>` : ""}</div>
         <p class="note" role="status">${esc(this.keyNote) || (this.rpcUrl ? "Une clé est enregistrée sur cet appareil. Elle n'apparaît nulle part." : "Elle reste dans ce navigateur, sur cet appareil. Ne l'envoie à personne.")}</p></section>
-      <section><h3>Heures de mesure par jour</h3><div class="filtres" role="group" aria-label="Heures de mesure par jour">${[3, 8, 24].map((h) => `<button type="button" data-do="rythme" data-id="${h}" aria-pressed="${this.settings.hours === h}">${h} h</button>`).join("")}</div>
-        <p class="note">Helius offre un million de crédits par mois. L'app les répartit sur ces heures : moins il y en a, plus elle suit de tokens à la fois. Compte jusqu'à ${num(Math.round(creditsPerHour(this.settings.hours) / 200) * 10)} Mo par heure, donc reste en Wi-Fi.</p></section>
       <section><h3>Mesure</h3>${running ? `<p>En cours depuis ${lasting(Date.now() - this.engine.startedAt)}.</p><div class="rang"><button class="bouton fort" type="button" data-do="arreter">Arrêter la mesure</button></div>` : `${this.settings.proof ? "" : `<p>Vérifie d'abord les données sur 10 vrais tokens. La mesure vient ensuite.</p>`}<div class="rang">${this.settings.proof ? "" : `<button class="bouton fort" type="button" data-do="preuve"${this.rpcUrl && !this.tool.busy ? "" : " disabled"}>Lancer la preuve</button>`}<button class="bouton ${this.settings.proof ? "fort" : "leger"}" type="button" data-do="demarrer"${this.rpcUrl ? "" : " disabled"}>Démarrer une nouvelle mesure</button></div><p class="note">Une mesure repart de 1 SOL fictif.${this.engine ? " La mesure précédente est remplacée : copie d'abord son rapport si tu veux le garder." : ""}</p>`}</section>` : ""}
       <section><h3>Règles utilisées : ${esc(rules.label)}</h3><dl class="regles">${[
       ["Score pour acheter", `${rules.entry.minScore} sur 100 au moins`],
@@ -5421,7 +5563,7 @@ var App = class {
         <p class="note">${this.store.durable ? `${many(this.recordings.length, "token")} ${mode === "demo" ? "inventés" : "en mémoire"} pour le labo.` : "Ce navigateur refuse la mémoire : tout sera oublié à la fermeture."}</p>
         <div class="rang"><button class="bouton leger petit" type="button" data-do="effacer">${this.confirmErase ? "Confirmer : tout effacer" : "Tout effacer"}</button></div>
         ${this.confirmErase ? `<p class="note">Efface la clé, la mesure et les tokens enregistrés sur cet appareil. Impossible à annuler.</p>` : ""}</section>
-      <p class="note">Version ${"1.3"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
+      <p class="note">Version ${"1.4"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
   }
   // ---------------------------------------------------------------- textes à copier
   report() {
@@ -5430,7 +5572,7 @@ var App = class {
     const s = e.trader.state;
     const all = statsOf(s.trades, s.start, s.misses);
     return [
-      `RAPPORT pumpfun-desk ${"1.3"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
+      `RAPPORT pumpfun-desk ${"1.4"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
       `Début ${new Date(e.startedAt).toISOString()}, rapport ${(/* @__PURE__ */ new Date()).toISOString()}`,
       `Règles ${fingerprint(e.rules)}`,
       `Solde ${num(e.trader.equity(), 6)} SOL pour ${num(s.start, 3)} au départ, ${s.positions.length} position(s) ouverte(s)`,
@@ -5439,16 +5581,35 @@ var App = class {
       `Sorties : ${all.reasons.map((r) => `${r.reason} ${r.count} (${signed2(r.pnl, 4)})`).join(", ") || "aucune"}`,
       `Jugement : ${judge(all).text}`,
       `Tokens enregistrés pour le labo : ${this.recordings.length}`,
-      `Rythme : ${this.settings.hours} h par jour, ${creditsPerHour(this.settings.hours)} crédits par heure visés, part suivie en ce moment ${pct4(e.share * 100)}`,
+      `Crédits du jour : ${Math.round(e.desk.credits.usedToday())} sur ${DAILY_CREDITS}. Part suivie en ce moment : ${pct4(e.share * 100)} des tokens achetables, et pour le labo seulement ${pct4(e.study.refused * 100)} des refusés, ${pct4(e.study.mayhem * 100, 1)} des Mayhem`,
       e.desk.report()
     ].join("\n");
   }
+  tradeRows() {
+    return [
+      ["ouvert", "ferme", "mint", "symbole", "mise", "prix_achat", "prix_vente", "plus_haut", "resultat_sol", "resultat_pct", "frais", "echecs", "moitie_vendue", "raison", "compte"],
+      ...(this.engine?.trader.state.trades ?? []).map((t) => [
+        new Date(t.openedAt).toISOString(),
+        new Date(t.closedAt).toISOString(),
+        t.mint,
+        t.symbol,
+        t.stake,
+        t.entryPrice,
+        t.exitPrice,
+        t.peakPrice,
+        t.pnl,
+        t.pnlPct,
+        t.fees,
+        t.failures,
+        String(t.half),
+        t.reason,
+        String(t.clean)
+      ])
+    ];
+  }
   csv() {
-    const cols = ["ouvert", "ferme", "mint", "symbole", "mise", "prix_achat", "prix_vente", "plus_haut", "resultat_sol", "resultat_pct", "frais", "echecs", "moitie_vendue", "raison", "compte"];
-    const rows = (this.engine?.trader.state.trades ?? []).map(
-      (t) => [new Date(t.openedAt).toISOString(), new Date(t.closedAt).toISOString(), t.mint, `"${t.symbol.replace(/"/g, "'").replace(/^[=+\-@]/, "'$&")}"`, t.stake, t.entryPrice, t.exitPrice, t.peakPrice, t.pnl, t.pnlPct, t.fees, t.failures, t.half, t.reason, t.clean].join(",")
-    );
-    return [cols.join(","), ...rows].join("\n");
+    const quote = (name) => `"${name.replace(/"/g, "'").replace(/^[=+\-@]/, "'$&")}"`;
+    return this.tradeRows().map((r, i) => r.map((c, j) => i > 0 && j === 3 ? quote(String(c)) : c).join(",")).join("\n");
   }
 };
 var NAMES2 = { exclu: "Exclu", refusé: "Refusé", illisible: "Illisible", "sans signal": "Sans signal", raté: "Achat raté", acheté: "Acheté" };

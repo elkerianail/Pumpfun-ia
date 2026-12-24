@@ -5,7 +5,7 @@ import { replay, type Recording, type Replay } from "../core/lab";
 import { price, progress } from "../core/math";
 import { fingerprint, RULES_A, RULES_B, type Rules } from "../core/rules";
 import { judge, statsOf, type Stats } from "../core/stats";
-import { linesOf, Store } from "../core/store";
+import { Store } from "../core/store";
 import type { Position, Trade } from "../core/trader";
 import { prove } from "../pump/proof";
 import { describe, RpcQueue } from "../pump/rpcQueue";
@@ -14,7 +14,7 @@ import { LineChart } from "./chart";
 import { demoStart } from "./demoStart";
 import { ago, arrow, clock, day, esc, guided, lasting, many, morph, num, pct, signed, sol, spark, spct, ssol } from "./dom";
 import { Track, type Car, type Drop } from "./track";
-import { zip } from "./zip";
+import { tokenRows, workbook, type Cell } from "./xlsx";
 
 declare const __VERSION__: string;
 const VIEWS = ["direct", "tokens", "journal", "labo", "fiabilite"] as const;
@@ -29,19 +29,16 @@ interface Settings {
   trials: number;
   /** Dernière preuve sur de vrais trades : réussie, échouée, ou jamais lancée. */
   proof?: boolean;
-  /** Heures de mesure prévues par jour : le forfait Helius est réparti dessus. */
-  hours: number;
 }
 
 /** Forfait gratuit Helius : un million de crédits par mois, donc 33 000 par jour. On en garde un peu de côté. */
 const DAILY_CREDITS = 31_200;
-const creditsPerHour = (hours: number): number => Math.round(DAILY_CREDITS / hours);
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 /** Dans Claude, la page vit dans un cadre qui bloque toute connexion vers l'extérieur. */
 let caged = window.top !== window.self || /claude/i.test(location.hostname);
 const CAPITAL = 1;
-const FRESH: Settings = { mode: "demo", rules: RULES_B, awake: true, trials: 0, hours: 8 };
+const FRESH: Settings = { mode: "demo", rules: RULES_B, awake: true, trials: 0 };
 
 class App {
   private readonly store = new Store();
@@ -129,11 +126,13 @@ class App {
   }
 
   private startReal(saved?: SavedRun): void {
+    // Une nouvelle mesure ne remet pas à zéro les crédits déjà dépensés aujourd'hui.
+    const today = this.settings.mode === "reel" ? this.engine?.desk.credits.state.today : undefined;
     this.shutdown();
     this.settings.mode = "reel";
     this.engine = new Engine({
       rpcUrl: this.rpcUrl, rules: this.settings.rules, capital: CAPITAL, version: __VERSION__, ...(saved ? { saved } : {}),
-      creditsPerHour: creditsPerHour(this.settings.hours), onRecording: (r) => this.recorded(r), onSave: () => void this.save(),
+      creditsPerDay: DAILY_CREDITS, ...(today ? { today } : {}), onRecording: (r) => this.recorded(r), onSave: () => void this.save(),
     });
     this.engine.start();
     this.startedAt = Date.now();
@@ -241,11 +240,6 @@ class App {
         this.goReal();
         this.open({ kind: "reglages" });
       },
-      rythme: () => {
-        this.settings.hours = Number(id);
-        if (this.settings.mode === "reel") this.engine?.setCreditsPerHour(creditsPerHour(this.settings.hours));
-        void this.save();
-      },
       demarrer: () => this.startMeasure(),
       arreter: () => this.stopMeasure(),
       tester: () => this.testKey(),
@@ -330,12 +324,12 @@ class App {
   /** Rapport, trades et courbes enregistrées, dans un seul fichier à joindre à une conversation. */
   private async send(): Promise<void> {
     const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-");
-    const blob = await zip([
-      { name: "rapport.txt", text: this.report() },
-      { name: "trades.csv", text: this.csv() },
-      { name: "tokens.jsonl", text: linesOf(this.recordings) },
+    const blob = await workbook([
+      { name: "rapport", rows: this.report().split("\n").map((line) => [line]) },
+      { name: "trades", rows: this.tradeRows() },
+      { name: "tokens", rows: tokenRows(this.recordings) },
     ]);
-    const file = new File([blob], `pumpfun-desk-${stamp}.zip`, { type: "application/zip" });
+    const file = new File([blob], `pumpfun-desk-${stamp}.xlsx`, { type: blob.type });
     if (navigator.canShare?.({ files: [file] })) {
       try {
         return await navigator.share({ files: [file] });
@@ -741,18 +735,16 @@ class App {
     const blind = (desk.outcomes.blindRate ?? 1) * 100;
     const started = s.count + s.dropped;
     const lost = started ? (s.dropped / started) * 100 : 0;
-    const { hours: planned } = this.settings;
-    const ceiling = Math.floor(1_000_000 / 30 / planned);
     const { free, mended } = desk.feed.facts;
     const born = desk.outcomes.followed + desk.outcomes.state.ignored;
-    const perHour = desk.credits.perActiveHour(desk.uptime.state.activeMs);
+    const spent = desk.credits.usedToday(now);
     const { ok, mismatch } = desk.feed.checks;
     const first = [
       crit("Tokens actifs vérifiés", num(needed), "au moins 200", needed / 200, needed >= 200),
       crit("Tokens illisibles", needed ? pct(blind, 1) : "–", `moins de ${pct(10)}`, needed ? 1 - blind / 100 : 0, needed > 0 && blind < 10),
       crit("Trades recoupés sans écart", mismatch ? many(mismatch, "écart") : num(ok), "au moins 20", ok / 20, ok >= 20 && mismatch === 0),
       crit("Trades écartés, app en pause", started ? pct(lost) : "–", `moins de ${pct(10)}`, started ? 1 - lost / 100 : 0, started > 0 && lost < 10),
-      crit("Crédits Helius par heure", num(perHour), `moins de ${num(ceiling)}`, perHour ? Math.min(1, ceiling / perHour) : 0, perHour > 0 && perHour < ceiling),
+      crit("Crédits Helius aujourd'hui", num(spent), "moins de 33\u00a0000", Math.min(1, 33_000 / Math.max(1, spent)), spent < 33_000),
     ];
     const solid = first.every((c) => c.ok);
     const hours = desk.uptime.state.activeMs / 3_600_000;
@@ -769,7 +761,7 @@ class App {
         <ol class="etapes">${steps.map((x, i) => `<li class="${i < here ? "fait" : i === here ? "ici" : ""}"><span class="rond">${i + 1}</span><h3>${x.name}</h3><ul class="criteres">${x.html}</ul></li>`).join("")}</ol></section></div>
       <div class="col"><section class="o2"><h2>Connexion</h2><div>${desk.sockets().map((k) => `<p class="lien"><b class="${k.open ? "ok" : ""}"><i></i>${k.name === "pumpportal" ? "PumpPortal" : k.name === "helius" ? "Helius" : "Solana"} ${k.open ? "connecté" : "coupé"}</b><span>${many(k.messages, "message")}, ${many(k.cuts.length, "coupure")}${k.cuts.length ? `. Dernière à ${clock(k.cuts[k.cuts.length - 1]!.at)} : code ${k.cuts[k.cuts.length - 1]!.code ?? "aucun"}, ${esc(k.cuts[k.cuts.length - 1]!.reason)}` : ""}</span></p>`).join("")}
         <p class="lien"><b class="${desk.rpc.throttled ? "" : "ok"}"><i></i>${many(desk.rpc.counts.ok, "lecture réussie", "lectures réussies")}</b><span>${desk.rpc.throttled ? `${desk.rpc.throttled} refus pour excès de vitesse` : "Aucun refus pour excès de vitesse"}. ${many(desk.feed.sources.logs, "transaction lue", "transactions lues")} gratuitement, ${num(desk.feed.sources.rpc)} avec des crédits.</span></p>
-        <p class="lien"><b class="ok"><i></i>${born ? `${pct((desk.outcomes.followed / born) * 100)} des nouveaux tokens suivis` : "Suivi des nouveaux tokens"}</b><span>Tirés au hasard, pour tenir ${planned} h par jour avec les crédits gratuits d'Helius. ${many(free, "vérification gratuite", "vérifications gratuites")}, ${num(mended)} avec des crédits.</span></p></div></section>
+        <p class="lien"><b class="ok"><i></i>${born ? `${pct((desk.outcomes.followed / born) * 100)} des nouveaux tokens suivis` : "Suivi des nouveaux tokens"}</b><span>Tirés au hasard, pour ne jamais dépasser les crédits gratuits d'Helius. ${many(free, "vérification gratuite", "vérifications gratuites")}, ${num(mended)} avec des crédits.</span></p></div></section>
       ${this.toolsHtml()}</div>`;
   }
 
@@ -859,8 +851,6 @@ class App {
         <input class="champ" id="cle" type="password" placeholder="Clé Helius" autocomplete="off" autocapitalize="off" spellcheck="false">
         <div class="rang"><button class="bouton petit" type="button" data-do="tester">${this.rpcUrl ? "Tester la connexion" : "Enregistrer et tester"}</button>${this.rpcUrl ? `<button class="bouton leger petit" type="button" data-do="oublier">Oublier la clé</button>` : ""}</div>
         <p class="note" role="status">${esc(this.keyNote) || (this.rpcUrl ? "Une clé est enregistrée sur cet appareil. Elle n'apparaît nulle part." : "Elle reste dans ce navigateur, sur cet appareil. Ne l'envoie à personne.")}</p></section>
-      <section><h3>Heures de mesure par jour</h3><div class="filtres" role="group" aria-label="Heures de mesure par jour">${[3, 8, 24].map((h) => `<button type="button" data-do="rythme" data-id="${h}" aria-pressed="${this.settings.hours === h}">${h} h</button>`).join("")}</div>
-        <p class="note">Helius offre un million de crédits par mois. L'app les répartit sur ces heures : moins il y en a, plus elle suit de tokens à la fois. Compte jusqu'à ${num(Math.round(creditsPerHour(this.settings.hours) / 200) * 10)} Mo par heure, donc reste en Wi-Fi.</p></section>
       <section><h3>Mesure</h3>${running ? `<p>En cours depuis ${lasting(Date.now() - this.engine!.startedAt)}.</p><div class="rang"><button class="bouton fort" type="button" data-do="arreter">Arrêter la mesure</button></div>` : `${this.settings.proof ? "" : `<p>Vérifie d'abord les données sur 10 vrais tokens. La mesure vient ensuite.</p>`}<div class="rang">${this.settings.proof ? "" : `<button class="bouton fort" type="button" data-do="preuve"${this.rpcUrl && !this.tool.busy ? "" : " disabled"}>Lancer la preuve</button>`}<button class="bouton ${this.settings.proof ? "fort" : "leger"}" type="button" data-do="demarrer"${this.rpcUrl ? "" : " disabled"}>Démarrer une nouvelle mesure</button></div><p class="note">Une mesure repart de 1 SOL fictif.${this.engine ? " La mesure précédente est remplacée : copie d'abord son rapport si tu veux le garder." : ""}</p>`}</section>` : ""}
       <section><h3>Règles utilisées : ${esc(rules.label)}</h3><dl class="regles">${[
           ["Score pour acheter", `${rules.entry.minScore} sur 100 au moins`],
@@ -901,17 +891,26 @@ class App {
       `Sorties : ${all.reasons.map((r) => `${r.reason} ${r.count} (${signed(r.pnl, 4)})`).join(", ") || "aucune"}`,
       `Jugement : ${judge(all).text}`,
       `Tokens enregistrés pour le labo : ${this.recordings.length}`,
-      `Rythme : ${this.settings.hours} h par jour, ${creditsPerHour(this.settings.hours)} crédits par heure visés, part suivie en ce moment ${pct(e.share * 100)}`,
+      `Crédits du jour : ${Math.round(e.desk.credits.usedToday())} sur ${DAILY_CREDITS}. Part suivie en ce moment : ${pct(e.share * 100)} des tokens achetables, ` +
+        `et pour le labo seulement ${pct(e.study.refused * 100)} des refusés, ${pct(e.study.mayhem * 100, 1)} des Mayhem`,
       e.desk.report(),
     ].join("\n");
   }
 
+  private tradeRows(): Cell[][] {
+    return [
+      ["ouvert", "ferme", "mint", "symbole", "mise", "prix_achat", "prix_vente", "plus_haut", "resultat_sol", "resultat_pct", "frais", "echecs", "moitie_vendue", "raison", "compte"],
+      ...(this.engine?.trader.state.trades ?? []).map((t): Cell[] => [
+        new Date(t.openedAt).toISOString(), new Date(t.closedAt).toISOString(), t.mint, t.symbol, t.stake, t.entryPrice, t.exitPrice, t.peakPrice,
+        t.pnl, t.pnlPct, t.fees, t.failures, String(t.half), t.reason, String(t.clean),
+      ]),
+    ];
+  }
+
   private csv(): string {
-    const cols = ["ouvert", "ferme", "mint", "symbole", "mise", "prix_achat", "prix_vente", "plus_haut", "resultat_sol", "resultat_pct", "frais", "echecs", "moitie_vendue", "raison", "compte"];
-    const rows = (this.engine?.trader.state.trades ?? []).map((t) =>
-      [new Date(t.openedAt).toISOString(), new Date(t.closedAt).toISOString(), t.mint, `"${t.symbol.replace(/"/g, "'").replace(/^[=+\-@]/, "'$&")}"`, t.stake, t.entryPrice, t.exitPrice, t.peakPrice, t.pnl, t.pnlPct, t.fees, t.failures, t.half, t.reason, t.clean].join(","),
-    );
-    return [cols.join(","), ...rows].join("\n");
+    // Un nom de token ne doit pas pouvoir devenir une formule dans un tableur.
+    const quote = (name: string): string => `"${name.replace(/"/g, "'").replace(/^[=+\-@]/, "'$&")}"`;
+    return this.tradeRows().map((r, i) => r.map((c, j) => (i > 0 && j === 3 ? quote(String(c)) : c)).join(",")).join("\n");
   }
 }
 

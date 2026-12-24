@@ -121,6 +121,10 @@ interface Token {
   listed: Set<string>;
   trades: Map<string, FeedTrade>;
   state: { value: BondingCurveState; slot: number } | null;
+  /** Une coupure est passée par là : cet état peut dater d'avant un trade jamais annoncé. */
+  stale: boolean;
+  /** Dernière lecture payée de la courbe. */
+  refreshedAt: number;
   liveFrom: number | null;
   /** L'abonnement marchait avant la confirmation de la création : rien ne peut manquer au départ. */
   inTime: boolean;
@@ -189,6 +193,7 @@ export class TradeFeed {
     const r = await this.o.rpc.call<{ data: [string, string] }>("getAccountInfo", params, this.callOptions(token));
     if (!r.ok || !r.value) return `courbe non lue : ${describe(r)}`;
     this.setCurve(token, base64Decode(r.value.data[0]), r.slot ?? 0);
+    token.refreshedAt = Date.now();
     return "";
   }
 
@@ -263,7 +268,7 @@ export class TradeFeed {
       mint: create.mint, curve: create.bondingCurve, create, by: new Set([o.by ?? "app"]),
       creationSlot: analysis.slot, creationSignature: signature, checkpoint: signature, newest: signature,
       priority: o.priority ?? 1, priceOnly: false, priceSoon: false, paidReads: 0,
-      noise: [0, 0, 0, 0], entries: new Map(), listed: new Set(), trades: new Map(), state: null, liveFrom: null, inTime: false, judged: false, priceLinks: 0,
+      noise: [0, 0, 0, 0], entries: new Map(), listed: new Set(), trades: new Map(), state: null, stale: false, refreshedAt: 0, liveFrom: null, inTime: false, judged: false, priceLinks: 0,
     };
     this.tokens.set(create.mint, token);
     this.keep(token, analysis);
@@ -273,7 +278,9 @@ export class TradeFeed {
       onAccount: (data, slot) => this.setCurve(token, data, slot),
       // Après une coupure, le compte n'est renvoyé qu'au prochain trade : on demande le prix actuel.
       onAccountActive: () => {
-        if (token.priceLinks++ > 0 && token.priority < 2) void this.refreshCurve(token.mint);
+        if (token.priceLinks++ === 0) return;
+        token.stale = true;
+        if (token.priority < 2) void this.refreshCurve(token.mint);
       },
     });
   }
@@ -339,16 +346,17 @@ export class TradeFeed {
     let reason = "";
     if (effort === "tout") reason = await this.readAll(token, deadline);
     else {
-      let hole = this.hole(token);
+      const look = (): Hole | null => (this.fresh(token) ? this.hole(token) : { reason: "état de la courbe à relire", breaks: [] });
+      let hole = look();
       for (let i = 0; hole && i < 3 && this.o.stream?.healthy && token.liveFrom !== null; i++) {
         await sleep(this.o.secondLookMs ?? 250);
-        hole = this.hole(token);
+        hole = look();
       }
       if (hole) reason = effort === "gratuit" ? hole.reason : await this.mend(token, deadline, o.maxReads ?? this.maxPaidReads);
     }
     const paid = token.paidReads - before;
     this.facts.reads += paid;
-    if (effort !== "tout") this.facts[reason ? "lost" : paid > 0 ? "mended" : "free"]++;
+    if (effort === "trous") this.facts[reason ? "lost" : paid > 0 ? "mended" : "free"]++;
     if (!reason) token.checkpoint = token.newest;
     const trades = [...token.trades.values()];
     return {
@@ -370,6 +378,16 @@ export class TradeFeed {
 
   // -------------------------------------------------------------- interne
 
+  /** L'état connu de la courbe est tenu à jour par l'abonnement, sans trou depuis qu'il a été reçu. */
+  private fresh(token: Token): boolean {
+    return token.state !== null && !token.stale && this.o.stream?.tracks(token.curve) === true;
+  }
+
+  /** À jour en direct, ou relu à l'instant. */
+  private current(token: Token): boolean {
+    return this.fresh(token) || Date.now() - token.refreshedAt < 1500;
+  }
+
   /** null : les trades connus s'enchaînent de la création jusqu'à l'état réel de la courbe. */
   private hole(token: Token): Hole | null {
     const trades = [...token.trades.values()];
@@ -387,20 +405,21 @@ export class TradeFeed {
 
   /** Cherche les trades manquants en lisant le moins de transactions possible. Rend un motif s'il reste un trou. */
   private async mend(token: Token, deadline: number, maxReads: number): Promise<string> {
-    if (!token.state || !this.o.stream?.healthy) {
-      const why = await within(this.refreshCurve(token.mint), deadline, "courbe lue trop lentement");
-      if (why) return why;
-      if (!this.hole(token)) return "";
-    }
     const budget = { left: maxReads };
     for (let lists = 0; ; lists++) {
+      // Une coupure peut tomber pendant la réparation : l'état de la courbe doit être actuel à chaque tour.
+      if (!this.current(token)) {
+        const why = await within(this.refreshCurve(token.mint), deadline, "courbe lue trop lentement");
+        if (why) return why;
+      }
+      if (!this.hole(token)) return "";
       const why = await within(this.list(token), deadline, "liste des trades trop lente");
       if (why) return why;
       const reason = await this.fill(token, deadline, maxReads, budget);
+      if (!reason && this.current(token)) return "";
+      if (lists === 3 || budget.left <= 0 || Date.now() + 1500 > deadline) return reason || "coupure pendant la lecture";
       // La liste est parfois en retard de quelques blocs sur le direct : on la redemande avant d'abandonner.
-      if (!reason || lists === 2 || budget.left <= 0 || Date.now() + 1500 > deadline) return reason;
-      await sleep(1000);
-      if (!this.hole(token)) return "";
+      if (reason) await sleep(1000);
     }
   }
 
@@ -572,6 +591,7 @@ export class TradeFeed {
     const value = decodeBondingCurve(data);
     if (!value || (token.state && token.state.slot > slot)) return;
     token.state = { value, slot };
+    token.stale = false;
     this.notify(() => this.o.onCurve?.(token.mint, value, slot));
   }
 

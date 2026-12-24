@@ -3,7 +3,7 @@
 import { CreationFeed } from "./creations";
 import { measureReport, runDiagnostic, type DiagnosticOptions } from "./diagnostic";
 import { TradeFeed, type Creation, type FeedOptions } from "./feed";
-import { CreditMeter, OutcomeCounter, UptimeMeter, type CreditState, type OutcomeState, type UptimeState } from "./measure";
+import { CreditMeter, OutcomeCounter, refill, UptimeMeter, type CreditCaps, type CreditState, type OutcomeState, type UptimeState } from "./measure";
 import { RpcQueue } from "./rpcQueue";
 import { screenCreation, screenLogs, type Verdict } from "./screen";
 import { ReliableSocket, type SocketLike, type SocketStatus } from "./socket";
@@ -14,7 +14,7 @@ export interface DeskOptions {
   /** Facultatif : seconde source d'annonces, par exemple wss://pumpportal.fun/api/data. */
   pumpPortalUrl?: string;
   version?: string;
-  caps?: { perHour: number; total: number };
+  caps?: CreditCaps;
   onTrade?: FeedOptions["onTrade"];
   onCurve?: FeedOptions["onCurve"];
   /** Seulement si Node est plus ancien que 22 : (url) => new WS(url), avec le paquet `ws`. */
@@ -30,6 +30,8 @@ export interface SavedMeasure {
   outcomes: OutcomeState;
   credits: CreditState;
   checks: { ok: number; mismatch: number; examples: string[] };
+  /** Le reste du rapport. Absent des mesures d'avant la version 1.4. */
+  counters?: object;
 }
 
 export class Desk {
@@ -134,6 +136,13 @@ export class Desk {
       saved?.credits ?? { total: 0, minutes: this.credits.state.minutes },
     );
     Object.assign(this.feed.checks, saved?.checks ?? { ok: 0, mismatch: 0, examples: [] });
+    refill(this.counters(), saved?.counters);
+  }
+
+  /** L'app est souvent rouverte juste avant de copier le rapport : ces compteurs doivent survivre. */
+  private counters(): object {
+    const { facts, sources, logs } = this.feed;
+    return { facts, sources, logs, traffic: this.stream.traffic };
   }
 
   saveMeasure(): SavedMeasure {
@@ -142,6 +151,7 @@ export class Desk {
       outcomes: this.outcomes.state,
       credits: this.credits.state,
       checks: { ...this.feed.checks },
+      counters: this.counters(),
     });
   }
 

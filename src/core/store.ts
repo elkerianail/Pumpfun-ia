@@ -13,6 +13,7 @@ interface Packed {
   name: string;
   createdAt: number;
   allowed: boolean;
+  study?: string;
   host?: string;
   robots?: number[];
   data: Float32Array;
@@ -115,14 +116,6 @@ export function unpack(p: Packed): Recording {
   }
   const { data: _, ...rest } = p;
   return { ...rest, ticks };
-}
-
-/** Une ligne par token, pour étudier les règles hors de l'app : tout est public, rien ne vient de l'utilisateur. */
-export function linesOf(list: readonly Recording[]): string {
-  const short = (x: number): number => Number(x.toPrecision(9));
-  return list
-    .map((r) => JSON.stringify([r.mint, r.symbol, r.createdAt, r.host ?? "", r.robots ?? [], r.ticks.flatMap((k) => [Math.round(k.t), short(k.vSol), short(k.vTokens), short(k.side * k.sol), k.who])]))
-    .join("\n");
 }
 
 function wait<T>(r: IDBRequest<T>): Promise<T> {

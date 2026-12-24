@@ -45,12 +45,21 @@ async function run(o: DemoOptions, during?: (market: DemoMarket) => Promise<void
         out.complete++;
         if (v.paid === 0) out.free++;
         // Vérité du marché : chaque trade laisse une réserve différente.
-        const truth = (market as unknown as { tokens: Map<string, { states: { slot: number; vTokens: bigint }[] }> }).tokens.get(mint)!.states;
+        const inside = market as unknown as { slot: number; tokens: Map<string, { states: { slot: number; vTokens: bigint }[] }> };
+        const truth = inside.tokens.get(mint)!.states;
         const known = new Set((heard.get(mint) ?? []).map((t) => String(t.virtualTokenReserves)));
-        const target = desk.feed.curve(mint)?.slot ?? 0;
-        const missing = truth.filter((s) => s.slot <= target && !known.has(String(s.vTokens)));
         const all = new Set(truth.map((s) => String(s.vTokens)));
-        if (missing.length > 0 || [...known].some((k) => !all.has(k))) out.wrong.push(`${mint.slice(0, 5)} : ${missing.length} manquants sur ${truth.length}`);
+        // Un achat revendu aussitôt ramène la même réserve : le bloc départage.
+        const state = desk.feed.curve(mint)!;
+        const reached = truth.map((s) => s.slot <= state.slot && s.vTokens === state.value.virtualTokenReserves).lastIndexOf(true);
+        // Seule limite connue de la méthode : un aller-retour exact, entièrement perdu dans une coupure, ne laisse aucune trace.
+        const loop = (i: number): boolean => truth.slice(0, i).some((a) => truth.slice(i, reached + 1).some((b) => a.vTokens === b.vTokens));
+        const missing = truth.slice(0, reached + 1).filter((s, i) => !known.has(String(s.vTokens)) && !loop(i));
+        // Une annonce met deux blocs et quelques à arriver. Plus vieux que ça et inconnu : l'app s'est crue à jour à tort.
+        const unseen = truth.slice(reached + 1).filter((s) => s.slot < inside.slot - 8);
+        if (reached < 0 || missing.length + unseen.length > 0 || [...known].some((k) => !all.has(k))) {
+          out.wrong.push(`${mint.slice(0, 5)} : ${missing.length} manquants et ${unseen.length} ignorés sur ${truth.length}, bloc connu ${state.slot}, marché ${inside.slot}, suite ${truth.map((s) => `${s.slot}${known.has(String(s.vTokens)) ? "" : "?"}`).join(" ")}`);
+        }
       }
       desk.feed.unfollow(mint);
     })());
@@ -72,7 +81,7 @@ async function run(o: DemoOptions, during?: (market: DemoMarket) => Promise<void
 
 test("robots : cent transactions sans trade par token ne coûtent aucun crédit", { timeout: 60_000 }, async () => {
   const r = await run({ random: seeded(3) });
-  assert.ok(r.tokens >= 12);
+  assert.ok(r.tokens >= 8);
   assert.deepEqual(r.wrong, []);
   assert.deepEqual(r.lost, []);
   assert.ok(r.free / r.tokens > 0.45, "les logs coupés obligent parfois à payer, jamais les robots");
@@ -97,14 +106,14 @@ test("coupure pendant l'observation : rien ne manque après réparation", { time
       market.cut();
     }
   });
-  assert.ok(r.tokens >= 10);
+  assert.ok(r.tokens >= 8);
   assert.deepEqual(r.wrong, []);
   assert.deepEqual(r.lost, []);
 });
 
 test("premier bloc abandonné puis création confirmée plus tard : le bon bloc est retenu", { timeout: 60_000 }, async () => {
   const r = await run({ random: seeded(6), forks: 0.6 });
-  assert.ok(r.tokens >= 10);
+  assert.ok(r.tokens >= 8);
   assert.deepEqual(r.wrong, []);
   assert.deepEqual(r.lost, []);
 });

@@ -57,6 +57,8 @@ export class SolanaStream {
     battement: { messages: 0, bytes: 0 }, créations: { messages: 0, bytes: 0 }, trades: { messages: 0, bytes: 0 }, prix: { messages: 0, bytes: 0 },
   };
   private readonly watches = new Map<string, WatchHandlers>();
+  /** Comptes suivis sur la connexion actuelle : leur dernier état reçu est à jour. */
+  private readonly tracked = new Set<string>();
   private readonly pending = new Map<number, Route>();
   private readonly routes = new Map<number, Route>();
 
@@ -73,6 +75,7 @@ export class SolanaStream {
       onOpen: () => {
         this.pending.clear();
         this.routes.clear();
+        this.tracked.clear();
         this.subscribe({ kind: "slot", address: "" });
         for (const [address, handlers] of this.watches) this.subscribeAll(address, handlers);
       },
@@ -86,6 +89,11 @@ export class SolanaStream {
     return open && Date.now() - (lastMessageAt ?? 0) < 5000;
   }
 
+  /** Vrai : aucun changement de ce compte ne peut passer inaperçu en ce moment. */
+  tracks(address: string): boolean {
+    return this.healthy && this.tracked.has(address);
+  }
+
   watch(address: string, handlers: WatchHandlers): void {
     const known = this.watches.has(address);
     this.watches.set(address, handlers);
@@ -94,6 +102,7 @@ export class SolanaStream {
 
   unwatch(address: string): void {
     if (!this.watches.delete(address)) return;
+    this.tracked.delete(address);
     for (const [subscription, route] of this.routes) {
       if (route.address === address) this.unsubscribe(route.kind, subscription);
     }
@@ -175,7 +184,10 @@ export class SolanaStream {
     }
     this.routes.set(m.result, route);
     if (route.kind === "logs") watch?.onActive?.(this.slot);
-    if (route.kind === "account") watch?.onAccountActive?.();
+    if (route.kind === "account") {
+      this.tracked.add(route.address);
+      watch?.onAccountActive?.();
+    }
   }
 }
 

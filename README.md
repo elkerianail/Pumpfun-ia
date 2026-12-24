@@ -11,10 +11,9 @@ gagnent de l'argent : elle sert justement à le mesurer.
 1. Ouvrir la page, https://elkerianail.github.io/Pumpfun-ia/. Elle démarre sur une démonstration inventée.
 2. « Vrai marché » : coller la clé Helius, ou l'adresse RPC complète, puis « Enregistrer et tester ».
 3. « Lancer la preuve » : 10 vrais tokens sont relus en entier et chaque trade est comparé aux soldes de la blockchain.
-4. « Réglages » : choisir combien d'heures par jour la mesure va tourner. Le forfait Helius est réparti dessus.
-5. « Démarrer la mesure ». La page doit rester ouverte : écran verrouillé, la mesure se met en pause.
-6. « Labo », « Préparer le fichier pour Claude » : le rapport, les trades et les tokens enregistrés, pour chercher de
-   meilleures règles hors de l'app. Le fichier ne contient jamais la clé.
+4. « Démarrer la mesure ». La page doit rester ouverte : écran verrouillé, la mesure se met en pause.
+5. « Labo », « Préparer le fichier pour Claude » : un classeur Excel avec le rapport, les trades et les tokens
+   enregistrés, pour chercher de meilleures règles hors de l'app. Le fichier ne contient jamais la clé.
 
 La clé et les résultats restent dans le navigateur de l'appareil. Ne jamais mettre la clé dans ce dépôt, il est public.
 
@@ -28,7 +27,10 @@ citent la courbe sans rien acheter. Tout relire coûterait une centaine de créd
   courbe sur la blockchain. Si c'est le cas, rien ne manque.
 - Sinon, le trade manquant est cherché par dichotomie, grâce au solde en SOL de la courbe. S'il reste un trou, le
   token est « illisible » et n'est jamais acheté.
-- Pour tenir le budget de crédits, une partie des nouveaux tokens est laissée de côté, au hasard.
+- Le forfait gratuit donne environ 33 000 crédits par jour. Chaque heure de mesure en prend un tiers de ce qui reste :
+  l'app va vite au début, puis laisse de côté une partie des nouveaux tokens, tirés au hasard.
+- Avec les crédits en trop, le labo enregistre aussi des tokens refusés (créateur trop gros, achats groupés, Mayhem),
+  jamais achetés, pour savoir si ces filtres sont bien réglés.
 
 ## Ce qu'il y a dedans
 

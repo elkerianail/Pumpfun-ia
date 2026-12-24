@@ -49,6 +49,10 @@ interface Tracked extends Candidate {
   /** Vérification lancée en avance, dès que le token devient intéressant. */
   early: boolean;
   asked: boolean;
+  /** Fin de la fenêtre d'achat : la suite de ses trades a été contrôlée une dernière fois. */
+  sealed: boolean;
+  /** Filtre qui l'a refusé, si le labo l'enregistre quand même pour juger ce filtre. */
+  study: string;
   creation: Extract<Creation, { ok: true }> | null;
   slot0: number;
   wallets: Map<string, number>;
@@ -78,8 +82,10 @@ export interface EngineOptions {
   connect?: (url: string) => SocketLike;
   fetchFn?: typeof fetch;
   rps?: number;
-  /** Crédits Helius visés par heure : le moteur suit plus ou moins de tokens pour s'y tenir. Absent : tous. */
-  creditsPerHour?: number;
+  /** Crédits Helius à ne pas dépasser par jour : le moteur suit plus ou moins de tokens pour s'y tenir. Absent : tous. */
+  creditsPerDay?: number;
+  /** Déjà dépensé aujourd'hui par la mesure précédente. */
+  today?: { date: string; used: number };
   onRecording?: (r: Recording) => void;
   /** À enregistrer : le portefeuille vient de changer. */
   onSave?: () => void;
@@ -91,6 +97,8 @@ export interface EngineOptions {
 const RECORD_MS = 360_000;
 const SLOT_MS = 400;
 const KEEP = 400;
+/** Tokens enregistrés en même temps, au plus. */
+const RECORD_MAX = 60;
 /** Au-delà, l'app a dormi : téléphone verrouillé ou onglet mis en pause. */
 const ASLEEP_MS = 5000;
 /** Score jamais atteint : aucun réglage du labo ne peut acheter ce token. Le vérifier serait payer pour rien. */
@@ -110,6 +118,8 @@ export class Engine {
   stopping = false;
   /** Part des nouveaux tokens suivis. Ils sont tirés au hasard, donc la mesure reste juste. */
   share = 1;
+  /** Part des tokens refusés ou en mode Mayhem suivis pour le labo seulement, avec les crédits en trop. */
+  readonly study = { refused: 0, mayhem: 0 };
   private readonly byMint = new Map<string, Tracked>();
   private readonly recorded = new Set<string>();
   private readonly refused = new Set<string>();
@@ -117,15 +127,12 @@ export class Engine {
   private lastStep = 0;
   private lastRefresh = 0;
   private lastPace = 0;
-  private liveSince = 0;
-  private target: number;
-  /** Crédits et heures de marche au dernier changement de rythme. */
-  private base = { credits: 0, hours: 0 };
+  /** Octets reçus et heures de marche à l'ouverture de l'app. */
+  private base = { bytes: 0, hours: 0 };
   private onStopped: (() => void) | null = null;
 
   constructor(private readonly o: EngineOptions) {
     this.rules = o.saved?.rules ?? o.rules;
-    this.target = o.creditsPerHour ?? 0;
     this.startedAt = o.saved?.startedAt ?? Date.now();
     this.trader = new Trader(
       this.rules,
@@ -162,11 +169,12 @@ export class Engine {
       ...(o.connect ? { connect: o.connect } : {}),
       ...(o.fetchFn ? { fetchFn: o.fetchFn } : {}),
       ...(o.rps ? { rps: o.rps } : {}),
-      ...(this.target ? { caps: { perHour: this.target * 3, total: 900_000 } } : {}),
+      ...(o.creditsPerDay ? { caps: { perHour: o.creditsPerDay / 2, perDay: o.creditsPerDay, total: 900_000 } } : {}),
       onTrade: (mint, trade) => this.onTrade(mint, trade),
       onCurve: (mint, state, slot) => this.onCurve(mint, state, slot),
     });
     this.desk.startMeasure(o.saved?.measure);
+    if (!o.saved && o.today) this.desk.credits.state.today = { ...o.today };
     this.desk.onNew((signature) => {
       this.welcome(signature).catch((error) => this.note("gardien", `erreur interne : ${message(error)}`, "mal", ""));
     });
@@ -181,8 +189,8 @@ export class Engine {
 
   start(): void {
     if (this.timer) return;
-    this.lastStep = this.liveSince = Date.now();
-    this.rebase();
+    this.lastStep = Date.now();
+    this.base = { bytes: this.fixedBytes(), hours: this.desk.uptime.state.activeMs / 3_600_000 };
     this.pace(this.lastStep);
     this.desk.start();
     this.timer = setInterval(() => this.step(), 250);
@@ -205,17 +213,10 @@ export class Engine {
     this.onStopped = null;
   }
 
-  /** Change le rythme en cours de route. Les règles, elles, ne bougent pas. */
-  setCreditsPerHour(target: number): void {
-    this.target = target;
-    this.desk.credits.caps.perHour = target * 3;
-    this.rebase();
-    if (this.timer) this.pace(Date.now());
-    this.version++;
-  }
-
-  private rebase(): void {
-    this.base = { credits: this.desk.credits.state.total, hours: this.desk.uptime.state.activeMs / 3_600_000 };
+  /** Annonces et battement de cœur : reçus quel que soit le nombre de tokens suivis. */
+  private fixedBytes(): number {
+    const { battement, créations } = this.desk.stream.traffic;
+    return battement.bytes + créations.bytes;
   }
 
   sell(mint: string): void {
@@ -244,7 +245,9 @@ export class Engine {
     const quick = this.desk.sort(signature);
     // Un token exclu ou refusé d'office n'a rien coûté. Les autres sont tirés au sort, tant qu'il reste des crédits.
     const costly = !quick || quick.verdict.kind === "follow";
-    if (costly && (hash01(signature) >= this.share || this.desk.credits.budget(1) !== null)) {
+    const luck = hash01(signature);
+    const broke = this.desk.credits.budget(1) !== null;
+    if (costly && (luck >= this.share || broke)) {
       this.desk.outcomes.add({ kind: "ignored" });
       this.version++;
       return;
@@ -252,7 +255,7 @@ export class Engine {
     const c: Tracked = {
       signature, mint: "", curve: "", symbol: "…", name: "Lecture en cours", bornAt: Date.now(), stage: "lecture", outcome: null, reason: "",
       signal: null, best: 0, ticks: [], reserves: null, snapshot: null, trade: null, doneAt: 0, recording: false,
-      creation: null, slot0: 0, wallets: new Map(), holeMs: 0, grouped: 0, priceOnly: false, early: false, asked: false,
+      creation: null, slot0: 0, wallets: new Map(), holeMs: 0, grouped: 0, priceOnly: false, early: false, asked: false, sealed: false, study: "",
     };
     this.candidates.unshift(c);
     if (this.candidates.length > KEEP) this.candidates.length = KEEP;
@@ -266,11 +269,24 @@ export class Engine {
       c.wallets.set(create.user, 0).set(create.creator, 0);
     } else c.name = "Création non lue";
     this.note("éclaireur", `${c.symbol} vient d'être créé`, "", c.mint);
-    if (verdict.kind !== "follow" || !creation.ok) return this.settle(c, verdict);
+    if (verdict.kind !== "follow" || !creation.ok) {
+      if (creation.ok && !broke) c.study = this.studyOf(verdict, luck);
+      if (creation.ok && c.study) {
+        this.desk.outcomes.state.studied++;
+        this.byMint.set(c.mint, c);
+        this.desk.feed.follow(creation, { priority: 2 });
+      }
+      return this.settle(c, verdict);
+    }
     c.stage = "observation";
     this.byMint.set(c.mint, c);
     this.desk.feed.follow(creation);
     this.version++;
+  }
+
+  private studyOf(verdict: Verdict, luck: number): string {
+    if (verdict.kind === "kill") return luck < this.study.refused ? verdict.rule : "";
+    return verdict.kind === "excluded" && verdict.reason === "Mayhem" && luck < this.study.mayhem ? "Mayhem" : "";
   }
 
   private onTrade(mint: string, trade: FeedTrade): void {
@@ -294,7 +310,9 @@ export class Engine {
     if (who === 0 || !trade.isBuy || trade.slot !== c.slot0 || c.stage !== "observation") return;
     // Les achats du premier bloc ne peuvent que s'ajouter : inutile d'attendre la fin de la fenêtre.
     c.grouped += (Number(trade.tokenAmount) / Number(c.creation.create.tokenTotalSupply)) * 100;
-    if (c.grouped > LIMITS.bundle) this.settle(c, { kind: "kill", stage: "flow", rule: "achats groupés", reason: `achats groupés : ${pct(c.grouped)}` });
+    if (c.grouped <= LIMITS.bundle) return;
+    if (this.o.creditsPerDay) c.study = "achats groupés";
+    this.settle(c, { kind: "kill", stage: "flow", rule: "achats groupés", reason: `achats groupés : ${pct(c.grouped)}` });
   }
 
   /** Dans « prix seul », chaque changement de la courbe devient un point de la courbe de prix. */
@@ -327,7 +345,7 @@ export class Engine {
     if (deaf) {
       for (const p of this.trader.state.positions) this.trader.blind(p.mint, elapsed);
       for (const c of this.byMint.values()) {
-        if (c.recording) c.holeMs += elapsed;
+        if (c.priceOnly) c.holeMs += elapsed; // avant, les trades manqués se retrouvent encore
         if (asleep && c.stage === "observation") c.reason = "app en pause pendant la fenêtre d'achat";
       }
     }
@@ -346,30 +364,43 @@ export class Engine {
     if (this.trader.state.positions.length === 0) this.halt();
   }
 
-  /** Ce qu'un token suivi coûte, et combien il en naît : la part à suivre s'en déduit. */
+  /**
+   * Répartit les crédits du jour. Chaque heure prend un tiers de ce qui reste : vite si la mesure dure peu,
+   * de plus en plus lentement ensuite, sans jamais dépasser. Les tokens achetables passent d'abord ; avec ce
+   * qui reste, le labo suit aussi des tokens refusés et des tokens Mayhem, pour juger ces filtres.
+   */
   private pace(now: number): void {
     this.lastPace = now;
-    const { target } = this;
-    if (!target) return;
-    const { credits, outcomes, uptime, stream } = this.desk;
+    const daily = this.o.creditsPerDay;
+    if (!daily) return;
+    const { credits, outcomes, uptime } = this.desk;
+    const { state } = outcomes;
     const hours = uptime.state.activeMs / 3_600_000;
-    const live = (now - this.liveSince) / 3_600_000;
-    const { battement, créations } = stream.traffic;
-    // Dépenses qui ne dépendent pas du nombre de tokens suivis : annonces, battement de cœur, contrôle de la liste.
-    const fixed = 60 + (live > 0.03 ? ((battement.bytes + créations.bytes) * 2) / 100_000 / live : 350);
-    const each = (Math.max(0, credits.state.total - fixed * hours) + 120) / (outcomes.followed + 10);
-    const born = (outcomes.followed + outcomes.state.ignored + 48) / (hours + 0.1);
-    // Un dépassement ou une avance se rattrape dans le quart d'heure qui suit.
-    const ahead = (target * (hours - this.base.hours) - (credits.state.total - this.base.credits)) / target;
-    const room = target - fixed + clamp(ahead * 4, -0.6, 0.6) * target;
-    this.share = clamp(room / (each * born), 0.02, 1);
+    const live = hours - this.base.hours;
+    const fixed = 60 + (live > 0.03 ? ((this.fixedBytes() - this.base.bytes) * 2) / 100_000 / live : 350);
+    const each = (Math.max(0, credits.state.total - fixed * hours) + 120) / (outcomes.followed + state.studied + 10);
+    let room = Math.max(0, (daily - credits.usedToday(now)) / 3 - fixed);
+    /** Part à suivre d'un groupe dont `n` tokens sont nés jusqu'ici. `guess` : par heure, avant d'avoir mesuré. */
+    const take = (n: number, guess: number, most: number): number => {
+      const cost = (each * (n + guess / 10)) / (hours + 0.1);
+      const share = clamp(room / cost, 0, most);
+      room -= share * cost;
+      return share;
+    };
+    this.share = take(outcomes.followed + state.ignored, 600, 1);
+    this.study.refused = take(outcomes.killedEarly, 250, 1);
+    this.study.mayhem = take(state.excluded.Mayhem ?? 0, 1500, 0.25);
   }
 
   private review(c: Tracked, now: number): void {
     const age = now - c.bornAt;
     if (c.recording && age > RECORD_MS) return this.archive(c);
-    this.lighten(c, age);
-    if (c.stage !== "observation") return;
+    if (c.stage !== "observation") {
+      if (c.sealed || c.stage === "vérification") return;
+      if (c.study) c.best = Math.max(c.best, signalAt(c.ticks, age).score);
+      if (age > this.rules.entry.untilS * 1000) this.seal(c);
+      return;
+    }
     c.signal = signalAt(c.ticks, age);
     c.best = Math.max(c.best, c.signal.score);
     const { fromS, untilS, minScore } = this.rules.entry;
@@ -408,6 +439,8 @@ export class Engine {
     let verdict = screenFlow(v);
     const first = creation && screenCreation(creation);
     if (first && first.kind !== "follow") verdict = first;
+    if (verdict.kind === "kill" && this.o.creditsPerDay) c.study = verdict.rule;
+    if (!buy) this.priceOnly(c);
     if (verdict.kind !== "pass") return this.settle(c, verdict);
     const now = Date.now();
     if (buy && !this.stopping) {
@@ -425,11 +458,32 @@ export class Engine {
     this.version++;
   }
 
-  /** Après la fenêtre d'achat, seul le prix compte. Avant, le labo a besoin de chaque trade pour essayer d'autres règles. */
-  private lighten(c: Tracked, age: number): void {
-    if (c.priceOnly || c.stage === "observation" || c.stage === "vérification" || age < this.rules.entry.untilS * 1000) return;
-    c.priceOnly = true;
+  /**
+   * Fin de la fenêtre d'achat d'un token déjà jugé : le labo avait besoin de chaque trade pour essayer d'autres
+   * règles. Leur suite est contrôlée une dernière fois, puis seul le prix compte.
+   */
+  private seal(c: Tracked): void {
+    c.sealed = true;
+    if (c.study && c.best < WORTH) return this.drop(c);
+    void this.desk.feed
+      .verify(c.mint, c.study ? { effort: "gratuit" } : { deadlineMs: 15_000, maxReads: 20 })
+      .then((v) => v.complete, () => false)
+      .then((complete) => {
+        if (!complete) c.holeMs = Infinity;
+        if (!complete && c.study) this.drop(c);
+        else this.priceOnly(c);
+      });
+  }
+
+  private priceOnly(c: Tracked): void {
+    c.sealed = c.priceOnly = true;
     this.desk.feed.priceOnly(c.mint);
+  }
+
+  private drop(c: Tracked): void {
+    c.recording = false;
+    this.byMint.delete(c.mint);
+    this.desk.feed.unfollow(c.mint);
   }
 
   private settle(c: Tracked, verdict: Verdict): void {
@@ -458,16 +512,11 @@ export class Engine {
     this.version++;
     if (!c.mint) return;
     // Le labo a besoin de la suite de la courbe, même sans achat. Le prix seul coûte très peu.
-    const useful = (outcome === "sans signal" && c.best >= WORTH) || outcome === "acheté" || outcome === "raté";
-    if (useful && this.byMint.has(c.mint) && !this.stopping && this.recording < 40) {
-      c.recording = true;
-      this.desk.feed.setPriority(c.mint, 2);
-      this.lighten(c, c.doneAt - c.bornAt);
-    } else if (useful) this.archive(c);
-    else {
-      this.byMint.delete(c.mint);
-      this.desk.feed.unfollow(c.mint);
-    }
+    const useful = c.study !== "" || (outcome === "sans signal" && c.best >= WORTH) || outcome === "acheté" || outcome === "raté";
+    // Une courbe coupée avant la fin tromperait le labo : mieux vaut ne pas l'enregistrer.
+    if (!useful || !this.byMint.has(c.mint) || this.stopping || this.recording >= RECORD_MAX) return this.drop(c);
+    c.recording = true;
+    this.desk.feed.setPriority(c.mint, 2);
   }
 
   get recording(): number {
@@ -477,14 +526,12 @@ export class Engine {
   }
 
   private archive(c: Tracked): void {
-    c.recording = false;
     const robots = this.desk.feed.robots(c.mint);
-    this.byMint.delete(c.mint);
-    this.desk.feed.unfollow(c.mint);
+    this.drop(c);
     if (this.recorded.has(c.mint)) return;
     this.recorded.add(c.mint);
     if (c.holeMs > 5000) return;
-    this.o.onRecording?.({ mint: c.mint, symbol: c.symbol, name: c.name, createdAt: c.bornAt, ticks: c.ticks, allowed: true, host: hostOf(c.creation?.create.uri ?? ""), robots });
+    this.o.onRecording?.({ mint: c.mint, symbol: c.symbol, name: c.name, createdAt: c.bornAt, ticks: c.ticks, allowed: c.study === "", ...(c.study ? { study: c.study } : {}), host: hostOf(c.creation?.create.uri ?? ""), robots });
   }
 
   private note(who: Agent, text: string, tone: Note["tone"], mint: string): void {

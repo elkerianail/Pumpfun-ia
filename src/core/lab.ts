@@ -15,6 +15,8 @@ export interface Recording {
   ticks: Tick[];
   /** Le token a passé tous les filtres de sécurité. */
   allowed: boolean;
+  /** Sinon, le filtre qui l'a refusé : il est enregistré pour juger ce filtre, jamais acheté. */
+  study?: string;
   /** Site qui héberge la fiche du token : il trahit souvent l'outil qui l'a créé. */
   host?: string;
   /** Transactions sans trade entendues dans le même bloc, puis aux blocs 1 à 2, 3 à 10, et ensuite. */
