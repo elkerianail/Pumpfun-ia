@@ -19,9 +19,10 @@ const vendeurs = (x) => part(x.tx[1]?.[3] ?? 0, acheteurs(x));
  * `veut` : le token remplit les conditions. `note` : à conditions remplies, le mieux noté est acheté.
  *
  * Le favori vient d'une étude de 1 962 tokens diplômés de juin 2026 (jeu de données ian05012/solana-memecoin-dataset), avec
- * la même façon de vendre et 5,6 % de coûts. Un achat par token, moyenne par trade et marge à 95 % :
- *   au plus 0,15 vendeur par acheteur, token d'au moins 4 minutes : +4,9 % [−0,8 ; +10,7], 379 trades, positif dans les trois périodes ;
- *   entre 0,2 et 0,5 vendeur par acheteur : −15,1 %, 1 349 trades. Tous les tokens : −11,3 %.
+ * la même façon de vendre et 5,6 % de coûts. Un achat par token, moyenne par trade et marge à 95 %, vendeurs et acheteurs
+ * différents comptés sur 15 minutes, comme ici :
+ *   au plus 0,15 vendeur par acheteur : +5,6 % [−0,4 ; +11,9], 311 trades, positif dans les trois périodes ;
+ *   plus de 0,3 vendeur par acheteur : −15,6 % [−19,1 ; −12,1], 696 trades. Tous les tokens : −11,3 %.
  * Aucun autre signe n'y gagnait : les trois agents suivants sont là pour essayer autre chose, sans promesse.
  */
 export const VERSION = 3;

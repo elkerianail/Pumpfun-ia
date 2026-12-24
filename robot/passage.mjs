@@ -1,6 +1,6 @@
 // Un passage du robot : relever les tokens actifs, faire jouer les agents en argent fictif, garder tout ce qui servira à apprendre.
 // Usage : node robot/passage.mjs <dossier des données>. Aucune clé, aucun portefeuille : seulement des prix publics.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { actif, AGENTS, bilanVide, choix, compter, COUTS, PORTEFEUILLE, resultat, SORTIE, suivre, terrain, VERSION } from "./regles.mjs";
@@ -172,10 +172,23 @@ export function eclaircir(points, now) {
   return points.filter(([t], i) => now - t < 7 * JOUR || i === 0 || Math.floor(t / (6 * H)) !== Math.floor(points[i - 1][0] / (6 * H)));
 }
 
-if (process.argv[1]?.endsWith("passage.mjs")) {
-  const r = await passage(process.argv[2]);
+/** Deux passages trop rapprochés feraient acheter deux fois plus : on garde un rythme d'environ 30 minutes, quel que soit ce qui lance le robot. */
+export function tropTot(dossier, maintenant, minutes = 20) {
+  const fichier = join(dossier, "etat.json");
+  const dernier = existsSync(fichier) ? (JSON.parse(readFileSync(fichier, "utf8")).passages?.at(-1)?.t ?? 0) : 0;
+  return maintenant / 1000 - dernier < minutes * 60;
+}
+
+async function lancer(dossier) {
+  // Un changement du code ou un lancement à la main passe tout de suite.
+  const seul = process.env.GITHUB_EVENT_NAME === "schedule" || process.env.RELAIS === "true";
+  if (seul && tropTot(dossier, Date.now())) return console.log("Le passage précédent est trop proche : rien à faire.");
+  const r = await passage(dossier);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "fait=true\n");
   console.log(`${r.pages} pages, ${r.actifs.length} tokens actifs, ${r.jeu.length} sur le terrain : ${r.jeu.map((x) => x.nom).join(", ")}`);
   console.log(`Achats : ${r.achats.map((x) => `${x.agent} ${x.nom}`).join(", ") || "aucun"}. Trades finis : ${r.finis.length}. Courbes relevées : ${r.releves.length}, en attente : ${r.memoire.attente.length}.`);
   console.log("Demandes :", JSON.stringify(reseau.usage));
   if (!r.pages) console.log("::warning::GeckoTerminal n'a pas répondu pendant ce passage.");
 }
+
+if (process.argv[1]?.endsWith("passage.mjs")) await lancer(process.argv[2]);

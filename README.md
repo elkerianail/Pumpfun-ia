@@ -30,9 +30,15 @@ Coûts comptés : 1,25 % de frais et 1 % de glissement à l'achat comme à la ve
 Les règles sont figées le 24 décembre 2026, avant le premier trade compté. Les changer remet les compteurs à zéro.
 
 **Sans vendeurs** est le favori. Sur 1 962 tokens diplômés de juin 2026, avec les mêmes coûts et la même façon de vendre, c'est la seule
-règle qui gagnait : +4,9 % par trade en moyenne, avec une marge d'erreur de −0,8 % à +10,7 %. Acheter tous les tokens perdait 11,3 % par
-trade. Rien ne dit que ce qui marchait en juin marche encore : c'est ce que le robot mesure. Les trois agents suivants essaient autre
+règle qui gagnait : +5,6 % par trade en moyenne sur 311 achats, avec une marge d'erreur de −0,4 % à +11,9 %. Acheter tous les tokens
+perdait 11,3 % par trade. Rien ne dit que ce qui marchait en juin marche encore : c'est ce que le robot mesure. Les trois agents suivants essaient autre
 chose, sans promesse.
+
+## S'il passe trop rarement
+
+GitHub lance les tâches planifiées quand il a de la place : souvent 10 à 30 minutes de retard, parfois plus sur un compte récent.
+Un relais est prévu : chaque passage programme le suivant, sans occuper de machine en attendant. Il démarre dès qu'une minuterie existe :
+**Settings** → **Environments** → **New environment** → nom `attente` → cocher **Wait timer**, 25 minutes → **Save protection rules**.
 
 ## L'arrêter
 

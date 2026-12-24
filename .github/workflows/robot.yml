@@ -1,5 +1,10 @@
 # Relève les prix publics des tokens pump.fun et joue des trades fictifs. Aucun portefeuille, aucune clé, aucun achat réel.
 # Pour l'arrêter : onglet « Actions », « Robot », menu « … », « Disable workflow ».
+#
+# Deux façons de partir tout seul, toutes les 30 minutes environ :
+# - l'horaire de GitHub, souvent en retard, surtout sur un compte récent ;
+# - le relais : chaque passage en programme un autre, qui attend 25 minutes sans occuper de machine. Il faut pour cela un
+#   environnement « attente » avec une minuterie (Settings, Environments, attente, Wait timer : 25). Sans elle, pas de relais.
 name: Robot
 on:
   schedule:
@@ -8,19 +13,34 @@ on:
     branches: [main]
     paths: ["robot/**", ".github/workflows/robot.yml"]
   workflow_dispatch:
+    inputs:
+      relais:
+        description: Attendre 25 minutes avant de passer
+        type: boolean
+        default: false
 permissions:
   contents: write
-concurrency:
-  group: robot
-  cancel-in-progress: false
+  actions: write
 jobs:
+  attendre:
+    if: inputs.relais
+    environment: attente
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "L'attente est finie."
   passage:
+    needs: attendre
+    if: ${{ !cancelled() && needs.attendre.result != 'failure' }}
+    concurrency:
+      group: robot
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
       - name: Vérifier le robot
-        if: github.event_name != 'schedule'
+        if: github.event_name == 'push'
         run: node --test robot/tests.mjs
       - name: Ouvrir la branche des données
         run: |
@@ -31,7 +51,10 @@ jobs:
             git -C donnees switch --orphan donnees
           fi
       - name: Passage
+        id: passage
         run: node robot/passage.mjs donnees
+        env:
+          RELAIS: ${{ inputs.relais }}
       - name: Enregistrer
         run: |
           cd donnees
@@ -40,3 +63,17 @@ jobs:
           git add -A
           git diff --cached --quiet || git commit -qm "Passage du $(date -u +%FT%H:%MZ)"
           git push -q origin donnees
+      - name: Programmer le passage suivant
+        if: steps.passage.outputs.fait == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          minuterie=$(gh api "repos/$GH_REPO/environments/attente" --jq '[.protection_rules[]? | select(.type == "wait_timer") | .wait_timer][0] // 0' 2>/dev/null) || minuterie=0
+          if ! [ "$minuterie" -ge 10 ] 2>/dev/null; then
+            echo "Pas de minuterie « attente » : le prochain passage dépend de l'horaire de GitHub."
+          elif [ "$(gh run list --workflow robot.yml --status waiting --json databaseId --jq length)" -gt 0 ]; then
+            echo "Un passage attend déjà son tour."
+          else
+            gh workflow run robot.yml --ref main -f relais=true
+          fi

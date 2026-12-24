@@ -1,11 +1,11 @@
 // node --test robot/tests.mjs — aucun réseau : un faux marché dont on connaît la suite.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { eclaircir, passage } from "./passage.mjs";
+import { eclaircir, passage, tropTot } from "./passage.mjs";
 import { AGENTS, choix, DIPLOME, hasard, prixA, resultat, SORTIE, suivre, terrain } from "./regles.mjs";
 import { echanges, officielles, reserve, usage } from "./sources.mjs";
 
@@ -240,6 +240,14 @@ test("jamais plus de 10 positions, même quand rien ne se vend", async () => {
   assert.ok(passes.every((p) => AGENTS.every(({ id }) => p.etat.agents[id].positions.length <= 10)));
   assert.equal(Math.max(...AGENTS.map(({ id }) => etat.agents[id].positions.length)), 10);
   assert.ok(AGENTS.every(({ id }) => etat.agents[id].trades.every((t) => t.raison === "temps écoulé" && t.gain < 0)));
+});
+
+test("deux lancements rapprochés ne font qu'un passage", () => {
+  const dossier = mkdtempSync(join(tmpdir(), "robot-"));
+  assert.equal(tropTot(dossier, T0 * 1000), false, "premier passage");
+  writeFileSync(join(dossier, "etat.json"), JSON.stringify({ passages: [{ t: T0 - 9999 }, { t: T0 }] }));
+  assert.equal(tropTot(dossier, (T0 + 19 * 60) * 1000), true);
+  assert.equal(tropTot(dossier, (T0 + 21 * 60) * 1000), false);
 });
 
 test("courbe allégée après une semaine", () => {
