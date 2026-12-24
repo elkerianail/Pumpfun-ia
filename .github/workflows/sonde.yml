@@ -1,0 +1,14 @@
+# Essai ponctuel : quels renseignements publics existent sur un token ? N'enregistre rien.
+name: Sonde
+on:
+  push:
+    branches: [sonde]
+permissions:
+  contents: read
+jobs:
+  sonde:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: node sonde.mjs
