@@ -39,6 +39,8 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main # un relais programmé il y a 25 minutes doit utiliser le code d'aujourd'hui
       - name: Vérifier le robot
         if: github.event_name == 'push'
         run: node --test robot/tests.mjs

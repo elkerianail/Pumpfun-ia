@@ -16,7 +16,7 @@ Toutes les 30 minutes environ :
 
 | Agent | Ce qu'il achète |
 | --- | --- |
-| Sans vendeurs | Beaucoup d'acheteurs et presque aucun vendeur depuis 15 minutes (au plus 0,15 par acheteur) |
+| Sans vendeurs | Depuis 15 minutes, au moins 40 acheteurs et au plus 0,15 vendeur par acheteur, sans compter les échanges de moins de 10 $ |
 | Élan | Le token qui monte le plus vite, et qui monte encore |
 | Repli | Une forte baisse sur une heure, puis un prix qui repart |
 | Foule | Le token qui attire le plus d'acheteurs différents |
@@ -30,8 +30,8 @@ Coûts comptés : 1,25 % de frais et 1 % de glissement à l'achat comme à la ve
 Les règles sont figées le 24 décembre 2026, avant le premier trade compté. Les changer remet les compteurs à zéro.
 
 **Sans vendeurs** est le favori. Sur 1 962 tokens diplômés de juin 2026, avec les mêmes coûts et la même façon de vendre, c'est la seule
-règle qui gagnait : +5,6 % par trade en moyenne sur 311 achats, avec une marge d'erreur de −0,4 % à +11,9 %. Acheter tous les tokens
-perdait 11,3 % par trade. Rien ne dit que ce qui marchait en juin marche encore : c'est ce que le robot mesure. Les trois agents suivants essaient autre
+règle qui gagnait : +4,9 % par trade en moyenne sur 317 achats, avec une marge d'erreur de −1,4 % à +11,3 %. Acheter tous les tokens
+perdait 11,3 % par trade. Le seuil de 10 $ écarte les robots qui font des milliers de micro-échanges pour gonfler l'activité. Rien ne dit que ce qui marchait en juin marche encore : c'est ce que le robot mesure. Les trois agents suivants essaient autre
 chose, sans promesse.
 
 ## S'il passe trop rarement

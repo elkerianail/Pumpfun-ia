@@ -20,16 +20,20 @@ const vendeurs = (x) => part(x.tx[1]?.[3] ?? 0, acheteurs(x));
  *
  * Le favori vient d'une étude de 1 962 tokens diplômés de juin 2026 (jeu de données ian05012/solana-memecoin-dataset), avec
  * la même façon de vendre et 5,6 % de coûts. Un achat par token, moyenne par trade et marge à 95 %, vendeurs et acheteurs
- * différents comptés sur 15 minutes, comme ici :
- *   au plus 0,15 vendeur par acheteur : +5,6 % [−0,4 ; +11,9], 311 trades, positif dans les trois périodes ;
+ * différents comptés sur 15 minutes parmi les échanges d'au moins 10 $, comme ici :
+ *   au plus 0,15 vendeur par acheteur : +4,9 % [−1,4 ; +11,3], 317 trades, positif dans les trois périodes ;
+ *   sans le seuil de 10 $ : +5,6 % [−0,6 ; +11,9], 311 trades ;
  *   plus de 0,3 vendeur par acheteur : −15,6 % [−19,1 ; −12,1], 696 trades. Tous les tokens : −11,3 %.
+ * Le seuil de 10 $ écarte les robots de décembre, qui font des milliers d'échanges à 0,20 $ pour gonfler l'activité. Il a été
+ * ajouté le 24 décembre à 16 h, juste après son premier achat, qui respectait déjà cette condition (202 acheteurs, 20 vendeurs).
  * Aucun autre signe n'y gagnait : les trois agents suivants sont là pour essayer autre chose, sans promesse.
  */
 export const VERSION = 3;
 export const AGENTS = [
   {
-    id: "sans-vendeurs", nom: "Sans vendeurs", texte: "Beaucoup d'acheteurs et presque aucun vendeur depuis 15 minutes. Le favori : la seule règle qui gagnait sur 1 962 tokens de juin. Il achète rarement.",
-    veut: (x, now) => acheteurs(x) >= 40 && vendeurs(x) <= 0.15 && now - x.ne >= 240, note: (x) => -vendeurs(x),
+    id: "sans-vendeurs", nom: "Sans vendeurs", texte: "Beaucoup d'acheteurs et presque aucun vendeur depuis 15 minutes, sans compter les micro-échanges des robots. Le favori : la seule règle qui gagnait sur 1 962 tokens de juin. Il achète rarement.",
+    veut: (x, now) => (x.vrais?.acheteurs ?? 0) >= 40 && x.vrais.vendeurs <= 0.15 * x.vrais.acheteurs && now - x.ne >= 120,
+    note: (x) => -x.vrais.vendeurs / x.vrais.acheteurs,
   },
   {
     id: "elan", nom: "Élan", texte: "Le token qui monte le plus vite depuis 15 minutes, et qui monte encore.",
@@ -59,6 +63,13 @@ export function actif(x, now) {
  * Au-delà de 40 000 SOL de capitalisation, le prix est le plus souvent fabriqué par quelques wallets.
  */
 export const terrain = (x, now) => x.officielle === true && x.dex === "pumpswap" && actif(x, now) && capi(x) >= 0.5 && capi(x) <= 100;
+
+/** Acheteurs et vendeurs différents depuis 15 minutes, dans une liste d'échanges [heure, montant, wallet]. */
+export function foule(echanges, now) {
+  const [acheteurs, vendeurs] = [new Set(), new Set()];
+  for (const [t, usd, wallet] of echanges) if (now - t <= 900) (usd > 0 ? acheteurs : vendeurs).add(wallet);
+  return { acheteurs: acheteurs.size, vendeurs: vendeurs.size };
+}
 
 /** Le token que l'agent achète parmi ceux du terrain, ou null. */
 export function choix(agent, tokens, now) {

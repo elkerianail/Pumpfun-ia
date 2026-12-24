@@ -3,7 +3,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { actif, AGENTS, bilanVide, choix, compter, COUTS, PORTEFEUILLE, resultat, SORTIE, suivre, terrain, VERSION } from "./regles.mjs";
+import { actif, AGENTS, bilanVide, choix, compter, COUTS, foule, PORTEFEUILLE, resultat, SORTIE, suivre, terrain, VERSION } from "./regles.mjs";
 import * as reseau from "./sources.mjs";
 
 const H = 3600, JOUR = 24 * H;
@@ -52,9 +52,16 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
     // Encore sur sa courbe : gardé pour mémoire, jamais joué.
     else if (pool === null && x.dex === "pump-fun") actifs.push({ ...x, officielle: false });
   }
-  const now = secondes();
-  for (const x of actifs) x.jeu = terrain(x, now);
+  for (const x of actifs) x.jeu = terrain(x, secondes());
   const jeu = actifs.filter((x) => x.jeu);
+  // L'agent favori ne regarde que les vrais échanges, d'au moins 10 $. Pour ménager GeckoTerminal, on les demande seulement là où la
+  // règle a une chance : les tokens de moins de 2 heures, et ceux dont les vendeurs semblent rares, micro-échanges compris.
+  const vrais = async (x) => {
+    x.gros = await source.echanges(x.pool, 10, fin);
+    if (x.gros) x.vrais = foule(x.gros, secondes());
+  };
+  for (const x of jeu) if (secondes() - x.ne < 2 * H || (x.tx[1]?.[3] ?? 0) <= 0.5 * (x.tx[1]?.[2] ?? 0)) await vrais(x);
+  const now = secondes();
 
   // 3. Achats : au plus un par agent et par passage, jamais deux fois le même token dans la journée.
   const achats = [];
@@ -126,14 +133,12 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
     if (s?.sortie) compter(etat.marche, (resultat(MISE, s.entree, s.sortie.prix, s.sortie.raison) / MISE) * 100);
   }
   etat.releves += releves.length;
-  // … et ses derniers échanges au moment où il est repéré.
+  // … et ses derniers vrais échanges au moment où il est repéré.
   for (const x of jeu) {
     if (memoire.vus[x.mint]) continue;
     memoire.vus[x.mint] = now;
     memoire.attente.push({ t: now, mint: x.mint, pool: x.pool });
-    // Tous les échanges, puis les vrais : sous 10 $, ce sont surtout des robots qui gonflent l'activité.
-    if (horloge() < fin) x.echanges = await source.echanges(x.pool, 0, fin);
-    if (horloge() < fin) x.gros = await source.echanges(x.pool, 10, fin);
+    if (!x.gros && horloge() < fin) await vrais(x);
   }
   for (const [mint, t] of Object.entries(memoire.vus)) if (now - t > 3 * JOUR) delete memoire.vus[mint];
 
@@ -153,7 +158,7 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
   etat.passages = [...etat.passages, { t: now, s: Math.round((horloge() - debut) / 1000), pages, vus: vus.size, actifs: actifs.length, jeu: jeu.length, achats: achats.length, finis: finis.length, releves: releves.length }].slice(-100);
   Object.assign(etat, {
     maj: secondes(), attente: memoire.attente.length,
-    terrain: jeu.map((x) => ({ mint: x.mint, pool: x.pool, nom: x.nom, ne: x.ne, prix: x.prix, capi: Math.round(x.capi), var: x.var, vol: Math.round(x.vol[1]), acheteurs: x.tx[1]?.[2] ?? 0, vendeurs: x.tx[1]?.[3] ?? 0 })).sort((x, y) => y.vol - x.vol),
+    terrain: jeu.map((x) => ({ mint: x.mint, pool: x.pool, nom: x.nom, ne: x.ne, prix: x.prix, capi: Math.round(x.capi), var: x.var, vol: Math.round(x.vol[1]), vrais: x.vrais ?? null, acheteurs: x.tx[1]?.[2] ?? 0, vendeurs: x.tx[1]?.[3] ?? 0 })).sort((x, y) => y.vol - x.vol),
     regles: { sortie: SORTIE, couts: COUTS, portefeuille: PORTEFEUILLE, agents: AGENTS.map(({ id, nom, texte }) => ({ id, nom, texte })) },
   });
   ecrire("memoire.json", JSON.stringify(memoire));

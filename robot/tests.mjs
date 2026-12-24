@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { eclaircir, passage, tropTot } from "./passage.mjs";
-import { AGENTS, choix, DIPLOME, hasard, prixA, resultat, SORTIE, suivre, terrain } from "./regles.mjs";
+import { AGENTS, choix, DIPLOME, foule, hasard, prixA, resultat, SORTIE, suivre, terrain } from "./regles.mjs";
 import { echanges, officielles, reserve, usage } from "./sources.mjs";
 
 const T0 = 1_800_000_000, SOLUSD = 60;
@@ -30,14 +30,16 @@ test("seuls les vrais diplômés de pump.fun sont joués", () => {
 
 test("chaque agent suit sa règle", () => {
   const [favori, elan, repli, foule, alea] = AGENTS;
-  const sans = jeton(2, { mint: "Apump", tx: Array(6).fill([200, 20, 100, 5]), var: [1, 2, 2, 2, 2, 2] });
+  const sans = jeton(2, { mint: "Apump", vrais: { acheteurs: 100, vendeurs: 5 }, var: [1, 2, 2, 2, 2, 2] });
   const monte = jeton(2, { mint: "Bpump", tx: Array(6).fill([200, 90, 100, 80]), var: [3, 90, 90, 90, 90, 90] });
   const rebond = jeton(2, { mint: "Cpump", tx: Array(6).fill([99, 90, 60, 55]), var: [12, 5, -10, -45, 0, 0] });
   const foules = jeton(2, { mint: "Dpump", tx: Array(6).fill([999, 999, 700, 690]), var: [-3, -3, -3, -3, 0, 0] });
   const tous = [sans, monte, rebond, foules];
   assert.equal(choix(favori, tous, T0), sans);
-  assert.equal(choix(favori, [jeton(2, { tx: Array(6).fill([200, 60, 100, 16]) }), monte], T0), null, "trop de vendeurs");
-  assert.equal(choix(favori, [{ ...sans, ne: T0 - 200 }], T0), null, "trop jeune");
+  assert.equal(choix(favori, [jeton(2, { vrais: { acheteurs: 100, vendeurs: 16 } })], T0), null, "trop de vendeurs");
+  assert.equal(choix(favori, [jeton(2, { vrais: { acheteurs: 39, vendeurs: 0 } })], T0), null, "trop peu de vrais acheteurs");
+  assert.equal(choix(favori, [jeton(2, { tx: Array(6).fill([900, 9, 900, 9]) })], T0), null, "vrais échanges inconnus : pas d'achat, même si les micro-échanges font illusion");
+  assert.equal(choix(favori, [{ ...sans, ne: T0 - 100 }], T0), null, "trop jeune");
   assert.equal(choix(elan, tous, T0), monte);
   assert.equal(choix(repli, tous, T0), rebond);
   assert.equal(choix(foule, tous, T0), foules);
@@ -69,6 +71,12 @@ test("achat une minute après la décision, stop avant objectif, sortie au bout 
   s = suivre([[T0 - 600, 1, 1, 1, 0.7, 1], [T0 + 600, 0.1, 0.1, 0.1, 0.1, 1]], T0, T0 + 7200);
   assert.deepEqual([s.entree, s.sortie.prix], [0.7, 0.1], "chute sans échange : vendu au prix trouvé, pas au stop");
   assert.equal(prixA([[T0, 1, 1, 1, 1, 1]], T0 - 1), null);
+});
+
+test("les vrais acheteurs sont comptés une fois, sur 15 minutes", () => {
+  const e = [[T0 - 1000, 50, 0], [T0 - 800, 50, 1], [T0 - 700, 60, 1], [T0 - 600, -20, 1], [T0 - 5, 12, 2]];
+  assert.deepEqual(foule(e, T0), { acheteurs: 2, vendeurs: 1 });
+  assert.deepEqual(foule([], T0), { acheteurs: 0, vendeurs: 0 });
 });
 
 test("les coûts sont comptés", () => {
@@ -156,9 +164,12 @@ function marche({ panne = () => false, mouvement = 0.12 } = {}) {
       etat.t += 3000;
       return panne("relire", maintenant()) ? [] : pools.map((p) => vue(jetons.find((j) => j.pool === p)));
     },
-    async echanges() {
+    async echanges(pool, usd) {
+      assert.equal(usd, 10);
       etat.t += 3000;
-      return panne("echanges", maintenant()) ? null : [[maintenant(), 5, 0]];
+      // Un jeune token sur trois n'a presque que des acheteurs.
+      const seul = Number(pool.slice(1)) % 3 === 0;
+      return panne("echanges", maintenant()) ? null : Array.from({ length: 80 }, (_, i) => [maintenant() - 800 + i * 10, i % (seul ? 20 : 2) ? 50 : -50, i]);
     },
     async prix(mints) {
       if (panne("prix", maintenant())) return new Map();
@@ -206,6 +217,9 @@ test("deux jours de passages : comptes justes, sans connaître le futur", async 
     const s = suivre(j.b, t.t, t.t + 30_000);
     assert.deepEqual([s.sortie.t, s.sortie.prix, s.sortie.raison], [t.fin, t.sortie, t.raison], "même résultat que la courbe complète");
   }
+  // L'agent favori n'achète que les jeunes tokens sans vendeurs : un sur trois dans ce faux marché.
+  const favoris = finis.filter((t) => t.agent === "sans-vendeurs");
+  assert.ok(favoris.length > 5 && favoris.every((t) => Number(t.pool.slice(1)) % 3 === 0), `${favoris.length} achats du favori`);
   assert.ok(etat.marche.n > 100, "le marché entier est mesuré");
   assert.equal(etat.courbe.length, 96);
   assert.equal(etat.courbe[0].length, AGENTS.length + 1);
