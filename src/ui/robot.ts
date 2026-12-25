@@ -166,7 +166,7 @@ export class RobotView {
       ${s.terrain?.length ? `<section class="o5"><h2>Les vrais tokens du moment</h2><p class="note">Diplômés de pump.fun depuis moins de 3 jours, et très échangés en ce moment. Le robot choisit parmi eux.</p>${this.list("tokens", s.terrain.map((t) => this.tokenRow(t, now)), (n) => `Voir les ${n} tokens`)}</section>` : ""}</div>
       <section class="plein o9"><h2>Comment il joue</h2>
         <ul class="agents">${s.regles.agents.map((a) => `<li><b>${esc(a.nom)}.</b> ${esc(a.texte)}</li>`).join("")}</ul>
-        <p class="note">Tous achètent au plus un token par passage, avec ${pct(s.regles.portefeuille.misePct)} de leur solde, et vendent de la même façon. Sont comptés : ${pct(s.regles.couts.fraisPct, 2)} de frais et ${pct(s.regles.couts.glissementPct)} de glissement par sens, et une minute de retard à l'achat. Ce sont des règles fixes, pas une IA. Elles ont été écrites avant le premier trade, et le hasard sert de juge : un agent qui ne fait pas mieux ne sait rien.</p>
+        <p class="note">Tous achètent au plus un token par passage, avec ${pct(s.regles.portefeuille.misePct)} de leur solde, et vendent de la même façon. Sont comptés : ${pct(s.regles.couts.fraisPct, 2)} de frais et ${pct(s.regles.couts.glissementPct)} de glissement par sens, et une minute de retard à l'achat. Un stop est vendu au pire prix de sa minute, car beaucoup de ces tokens s'effondrent d'un coup. Ce sont des règles fixes, pas une IA. Elles ont été écrites avant le premier trade, et le hasard sert de juge : un agent qui ne fait pas mieux ne sait rien.</p>
         <p class="note">Il tourne sur GitHub, sans ton téléphone ni ta clé. Pour l'arrêter : <a href="${REPO}/actions/workflows/robot.yml" target="_blank" rel="noopener">page du robot</a>, menu «\u00a0…\u00a0», «\u00a0Disable workflow\u00a0». Prix fournis par <a href="https://www.geckoterminal.com" target="_blank" rel="noopener">GeckoTerminal</a> et <a href="https://dexscreener.com" target="_blank" rel="noopener">DexScreener</a>.</p></section>`;
   }
 
@@ -310,7 +310,7 @@ export class RobotView {
     const live = this.live.get(x.pool);
     const about = p
       ? `Achat fictif ${since(p.t * 1000, now)}. Résultat si on vendait maintenant, frais compris. Vente à +${sortie.gainPct}\u00a0%, à −${sortie.stopPct}\u00a0%, ou à ${clock((p.t + 60 + sortie.dureeMaxH * 3600) * 1000)}.`
-      : t ? `${SOLD[t.raison] ?? "Vendu"} le ${day(t.fin * 1000)} à ${clock(t.fin * 1000)}, après ${lasting(Math.max(1, Math.round((t.fin - t.t) / 60) - 1) * MINUTE)}. Résultat net de frais.` : "";
+      : t ? `${SOLD[t.raison] ?? "Vendu"} le ${day(t.fin * 1000)} à ${clock(t.fin * 1000)}, après ${lasting(Math.max(1, Math.round((t.fin - t.t) / 60) - 1) * MINUTE)}. Résultat net de frais.${t.raison === "stop" && v! < -sortie.stopPct - 10 ? ` Le prix s'est effondré trop vite pour sortir à −${sortie.stopPct}\u00a0%.` : ""}` : "";
     return `${head(x.nom)}<section>${v === null ? "" : `<p class="gros n" style="font-size:46px">${arrow(v)}${spct(v)}</p>`}<p>${about}</p>
         ${x.token ? `<dl class="chiffres"><div><dt>Valeur totale</dt><dd>${dollars(x.token.capi)}</dd></div><div><dt>En 1 heure</dt><dd>${pc(live?.h1 ?? x.token.var[3])}</dd></div>
           <div><dt>En 5 minutes</dt><dd>${pc(live?.m5 ?? x.token.var[0])}</dd></div><div><dt>Échangés en 15\u00a0min</dt><dd>${dollars(x.token.vol)}<small>${many(x.token.acheteurs, "acheteur")}, ${many(x.token.vendeurs, "vendeur")}</small></dd></div></dl>` : ""}</section>
