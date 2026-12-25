@@ -5,6 +5,12 @@ export const DIPLOME = 410.8;
 
 /** Même façon de vendre pour tous : seule la façon d'acheter est mise à l'épreuve. */
 export const SORTIE = { gainPct: 100, stopPct: 35, dureeMaxH: 6 };
+/**
+ * Idée de Nail, le 25 décembre 2026 : un stop qui suit le prix quand il monte. Chaque achat est aussi vendu de cette façon, à part, pour
+ * comparer. Sur les 112 tokens de la première nuit, tous les réglages entre 8 et 30 % sous le plus haut, avec un objectif entre 30 et
+ * 75 %, perdaient 11 à 14 % par trade, contre 28 % pour le stop fixe. Réglage pris au milieu, figé avant la suite.
+ */
+export const SUIVEUR = { gainPct: 50, suiveurPct: 20, dureeMaxH: 6 };
 export const COUTS = { fraisPct: 1.25, prioriteSol: 0.0003, glissementPct: 1, glissementStopPct: 1 };
 export const PORTEFEUILLE = { depart: 1, misePct: 5, positionsMax: 10 };
 
@@ -107,22 +113,26 @@ export function prixA(bougies, t) {
  * Suit minute par minute un achat décidé à `t0` et exécuté une minute plus tard.
  * Dans une même minute, le stop passe avant l'objectif, et il est vendu au plus bas prix de cette minute : beaucoup de tokens
  * perdent 90 % en une seule vente, et aucun robot n'est assez rapide pour sortir avant.
+ * `stopPct` : seuil fixe sous le prix d'achat. `suiveurPct` : seuil qui monte avec le plus haut prix atteint.
  * Rend { entree, sortie: {t, prix, raison} | null, dernier, plusHaut }, ou null si le prix d'achat n'est pas encore connu.
  */
 export function suivre(bougies, t0, jusqua, r = SORTIE) {
   const tEntree = t0 + 60;
   const entree = prixA(bougies, tEntree);
   if (!entree || jusqua < tEntree + 60) return null;
-  const stop = entree * (1 - r.stopPct / 100), but = entree * (1 + r.gainPct / 100), fin = tEntree + r.dureeMaxH * H;
+  const but = entree * (1 + r.gainPct / 100), fin = tEntree + r.dureeMaxH * H;
   let dernier = entree, plusHaut = entree;
+  const seuil = () => (r.suiveurPct ? plusHaut * (1 - r.suiveurPct / 100) : entree * (1 - r.stopPct / 100));
   for (const [t, ouverture, haut, bas, cloture] of bougies) {
     if (t <= tEntree) continue; // la minute de l'achat ne compte pas
     if (t >= fin || t + 60 > jusqua) break;
-    if (bas <= stop) return { entree, sortie: { t, prix: bas, raison: "stop" }, dernier: bas, plusHaut };
+    if (bas <= seuil()) return { entree, sortie: { t, prix: bas, raison: "stop" }, dernier: bas, plusHaut };
     // Une pointe d'un instant ne se vend pas : le prix doit dépasser un peu l'objectif et ne pas s'effondrer dans la minute.
     if (haut >= but * 1.03 && Math.max(ouverture, cloture) >= but * 0.7) return { entree, sortie: { t, prix: but, raison: "objectif" }, dernier: but, plusHaut: Math.max(plusHaut, haut) };
     dernier = cloture;
     plusHaut = Math.max(plusHaut, haut);
+    // Un sommet puis une chute dans la même minute : la clôture vient après le sommet, donc le stop suiveur a joué.
+    if (cloture <= seuil()) return { entree, sortie: { t, prix: cloture, raison: "stop" }, dernier, plusHaut };
   }
   return { entree, sortie: jusqua >= fin ? { t: fin, prix: dernier, raison: "temps écoulé" } : null, dernier, plusHaut };
 }
@@ -133,6 +143,12 @@ export function resultat(mise, entree, prixSortie, raison, c = COUTS) {
   const tokens = achat / (entree * (1 + c.glissementPct / 100));
   const glisse = raison === "stop" ? c.glissementStopPct : c.glissementPct;
   return tokens * prixSortie * (1 - glisse / 100) * (1 - c.fraisPct / 100) - c.prioriteSol - mise;
+}
+
+/** Le même achat, vendu avec le stop suiveur. Il finit toujours avant le stop fixe, ou en même temps : sa courbe suffit. */
+export function duel(bougies, t0, jusqua, mise) {
+  const s = suivre(bougies, t0, jusqua, SUIVEUR);
+  return s?.sortie ? { ...s.sortie, gain: resultat(mise, s.entree, s.sortie.prix, s.sortie.raison) } : null;
 }
 
 /** Bilan cumulé, en % de la mise : assez pour retrouver moyenne et marge d'erreur sans garder tous les trades. */

@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
-import { corriger, courbesRelevees } from "./correction.mjs";
+import { comparer, courbesRelevees } from "./duel.mjs";
 import { eclaircir, passage, tropTot } from "./passage.mjs";
-import { AGENTS, choix, DIPLOME, foule, hasard, prixA, resultat, SORTIE, suivre, terrain } from "./regles.mjs";
+import { AGENTS, choix, DIPLOME, duel, foule, hasard, prixA, resultat, SORTIE, SUIVEUR, suivre, terrain } from "./regles.mjs";
 import { echanges, officielles, reserve, usage } from "./sources.mjs";
 
 const T0 = 1_800_000_000, SOLUSD = 60;
@@ -219,6 +219,9 @@ test("deux jours de passages : comptes justes, sans connaître le futur", async 
     assert.ok(t.entree < 0.1, "jamais dans une fausse réserve");
     const s = suivre(j.b, t.t, t.t + 30_000);
     assert.deepEqual([s.sortie.t, s.sortie.prix, s.sortie.raison], [t.fin, t.sortie, t.raison], "même résultat que la courbe complète");
+    const v = duel(j.b, t.t, t.t + 30_000, t.mise);
+    assert.deepEqual([v.t, v.prix, v.gain], [t.suiveur.t, t.suiveur.prix, t.suiveur.gain]);
+    assert.ok(v.t <= t.fin, "le stop suiveur ne sort jamais après le stop fixe");
   }
   // L'agent favori n'achète que les jeunes tokens sans vendeurs : un sur trois dans ce faux marché.
   const favoris = finis.filter((t) => t.agent === "sans-vendeurs");
@@ -234,37 +237,37 @@ test("deux jours de passages : comptes justes, sans connaître le futur", async 
   assert.ok(etat.terrain.length > 5 && etat.terrain.every((x) => x.pool.startsWith("R")));
 });
 
-test("correction de la version 3 : chaque trade retrouve son vrai résultat", async () => {
+test("stop suiveur : il monte avec le prix, jamais ne redescend", () => {
+  const joue = (minutes) => suivre([...plat(3), ...minutes.map(([o, h, l, c], i) => [T0 + (i + 3) * 60, o, h, l, c, 9]), ...plat(400).slice(3 + minutes.length).map((x) => [x[0], 1, 1, 1, 1, 9])], T0, T0 + 30_000, SUIVEUR).sortie;
+  let s = joue([[1, 1.4, 1, 1.4], [1.4, 1.4, 1.2, 1.2], [1.2, 1.2, 1.1, 1.15]]);
+  assert.deepEqual([s.raison, s.prix, s.t], ["stop", 1.1, T0 + 5 * 60], "20 % sous le sommet de 1,4 : seuil à 1,12");
+  s = joue([[1, 1.45, 0.99, 1.1]]);
+  assert.deepEqual([s.raison, s.prix], ["stop", 1.1], "sommet et chute dans la même minute");
+  s = joue([[1, 1.3, 1, 1.3], [1.3, 1.3, 0.03, 0.04]]);
+  assert.deepEqual([s.raison, s.prix], ["stop", 0.03], "effondrement en une vente : le stop suiveur ne sauve rien");
+  s = joue([[1, 1.6, 1, 1.55]]);
+  assert.deepEqual([s.raison, s.prix], ["objectif", 1.5]);
+  assert.deepEqual([joue([[1, 1, 0.79, 0.95]]).prix, joue([[1, 1, 0.85, 0.95]]).raison], [0.79, "temps écoulé"]);
+});
+
+test("les trades d'avant le stop suiveur sont complétés avec leur vraie courbe", async () => {
   const { dossier, m, etat: juste } = await jouer(60);
   const vieux = JSON.parse(JSON.stringify(juste));
-  vieux.version = 3;
-  juste.regles.agents.forEach(({ id }, i) => {
-    const a = vieux.agents[id];
-    for (const t of a.trades) {
-      if (t.raison !== "stop") continue;
-      const g = resultat(t.mise, t.entree, t.entree * 0.65, "stop", { ...juste.regles.couts, glissementStopPct: 3 });
-      vieux.courbe = vieux.courbe.map((p) => (p[0] < t.fin ? p : p.map((v, k) => (k === i + 1 ? v + g - t.gain : v))));
-      a.solde += g - t.gain;
-      Object.assign(t, { sortie: t.entree * 0.65, gain: g });
-    }
-    a.bilan = { n: 99, gagnants: 99, somme: 99, carres: 99, meilleur: 99, pire: 99 };
-  });
-  assert.ok(vieux.agents.foule.solde > juste.agents.foule.solde, "l'ancien calcul embellissait");
-  let demandes = 0;
-  const neuf = await corriger(vieux, courbesRelevees(dossier, 6), async (pool, avant) => (demandes++, m.jetons.find((j) => j.pool === pool).b.filter(([t]) => t <= avant).slice(-400)));
-  assert.equal(neuf.version, 4);
-  assert.ok(demandes > 0 && demandes < 150, `${demandes} courbes redemandées`);
-  juste.regles.agents.forEach(({ id }, i) => {
-    const [a, b] = [neuf.agents[id], juste.agents[id]];
-    assert.ok(Math.abs(a.solde - b.solde) < 1e-4, `${id} : ${a.solde} au lieu de ${b.solde}`);
-    assert.deepEqual([a.bilan.n, a.bilan.gagnants, a.ecartes], [b.bilan.n, b.bilan.gagnants, 0]);
-    assert.ok(Math.abs(a.bilan.somme - b.bilan.somme) < 0.5);
-    assert.ok(Math.abs(neuf.courbe.at(-1)[i + 1] - juste.courbe.at(-1)[i + 1]) < 1e-3);
-  });
-  assert.ok(Math.abs(neuf.marche.somme / neuf.marche.n - juste.marche.somme / juste.marche.n) < 0.5 && neuf.marche.n === juste.marche.n);
-  // Une courbe introuvable : le trade est écarté, jamais inventé.
-  const sans = await corriger({ ...JSON.parse(JSON.stringify(juste)), version: 3 }, [], async () => null);
-  assert.ok(Object.values(sans.agents).every((a) => a.trades.length === 0 && a.solde === 1 && a.bilan.n === 0));
+  delete vieux.marcheSuiveur;
+  for (const a of Object.values(vieux.agents)) {
+    delete a.bilanSuiveur;
+    for (const t of a.trades) delete t.suiveur;
+  }
+  const n = await comparer(vieux, courbesRelevees(dossier, 6), async (pool, avant) => m.jetons.find((j) => j.pool === pool).b.filter(([t]) => t <= avant).slice(-400));
+  assert.ok(n > 0 && n < 150, `${n} courbes redemandées`);
+  for (const { id } of juste.regles.agents) {
+    const [a, b] = [vieux.agents[id], juste.agents[id]];
+    assert.equal(a.bilanSuiveur.n, b.bilan.n, "les deux stops jugés sur les mêmes achats");
+    assert.equal(a.bilanSuiveur.gagnants, b.bilanSuiveur.gagnants);
+    assert.ok(Math.abs(a.bilanSuiveur.somme - b.bilanSuiveur.somme) < 0.5);
+    assert.equal(a.solde, b.solde, "le portefeuille ne change pas");
+  }
+  assert.ok(juste.marcheSuiveur.n === juste.marche.n && Math.abs(vieux.marcheSuiveur.somme - juste.marcheSuiveur.somme) < 1);
 });
 
 test("sources en panne : rien ne se perd, rien ne s'invente", async () => {

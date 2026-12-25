@@ -3,8 +3,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { corriger, courbesRelevees } from "./correction.mjs";
-import { actif, AGENTS, bilanVide, choix, compter, COUTS, foule, PORTEFEUILLE, resultat, SORTIE, suivre, terrain, VERSION } from "./regles.mjs";
+import { comparer, courbesRelevees } from "./duel.mjs";
+import { actif, AGENTS, bilanVide, choix, compter, COUTS, duel, foule, PORTEFEUILLE, resultat, SORTIE, SUIVEUR, suivre, terrain, VERSION } from "./regles.mjs";
 import * as reseau from "./sources.mjs";
 
 const H = 3600, JOUR = 24 * H;
@@ -23,12 +23,13 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
     mkdirSync(dirname(join(dossier, nom)), { recursive: true });
     writeFileSync(join(dossier, nom), contenu);
   };
-  let ancien = lire("etat.json");
-  if (ancien?.version === 3) ancien = await corriger(ancien, courbesRelevees(dossier, SORTIE.dureeMaxH), (pool, avant) => source.bougies(pool, avant, 400, horloge() + 5 * 60_000));
+  const ancien = lire("etat.json");
+  // Le stop suiveur est arrivé après la première nuit : les trades déjà finis sont complétés une fois pour toutes.
+  if (ancien?.version === VERSION && !ancien.marcheSuiveur) await comparer(ancien, courbesRelevees(dossier, SORTIE.dureeMaxH), (pool, avant) => source.bougies(pool, avant, 400, horloge() + 5 * 60_000));
   const debut = horloge(), fin = debut + dureeMs;
-  const etat = ancien?.version === VERSION ? ancien : { version: VERSION, depuis: secondes(), agents: {}, marche: { ...bilanVide(), ecartes: 0 }, courbe: [], passages: [], releves: 0 };
+  const etat = ancien?.version === VERSION ? ancien : { version: VERSION, depuis: secondes(), agents: {}, marche: { ...bilanVide(), ecartes: 0 }, marcheSuiveur: bilanVide(), courbe: [], passages: [], releves: 0 };
   const memoire = lire("memoire.json") ?? { vus: {}, attente: [] };
-  for (const { id } of AGENTS) etat.agents[id] ??= { solde: PORTEFEUILLE.depart, valeur: PORTEFEUILLE.depart, positions: [], trades: [], bilan: bilanVide(), ecartes: 0 };
+  for (const { id } of AGENTS) etat.agents[id] ??= { solde: PORTEFEUILLE.depart, valeur: PORTEFEUILLE.depart, positions: [], trades: [], bilan: bilanVide(), bilanSuiveur: bilanVide(), ecartes: 0 };
 
   // 1. Les tokens dont on parle en ce moment.
   const vus = new Map();
@@ -110,9 +111,10 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
         continue;
       }
       const gain = resultat(p.mise, s.entree, s.sortie.prix, s.sortie.raison);
-      const trade = { mint: p.mint, pool: p.pool, nom: p.nom, t: p.t, fin: s.sortie.t, entree: s.entree, sortie: s.sortie.prix, raison: s.sortie.raison, mise: p.mise, gain, haut: s.plusHaut / s.entree };
+      const trade = { mint: p.mint, pool: p.pool, nom: p.nom, t: p.t, fin: s.sortie.t, entree: s.entree, sortie: s.sortie.prix, raison: s.sortie.raison, mise: p.mise, gain, haut: s.plusHaut / s.entree, suiveur: duel(courbes.get(cle), p.t, now, p.mise) };
       a.solde += gain;
       compter(a.bilan, (gain / p.mise) * 100);
+      if (trade.suiveur) compter(a.bilanSuiveur, (trade.suiveur.gain / p.mise) * 100);
       a.trades = [...a.trades, trade].sort((x, y) => x.fin - y.fin).slice(-TRADES_GARDES);
       finis.push({ agent: id, ...trade });
     }
@@ -133,6 +135,8 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
     // Le marché entier, sans choisir : chaque token du terrain acheté une fois, la première fois qu'il est vu.
     const s = suivre(b, d.t, now);
     if (s?.sortie) compter(etat.marche, (resultat(MISE, s.entree, s.sortie.prix, s.sortie.raison) / MISE) * 100);
+    const v = duel(b, d.t, now, MISE);
+    if (v) compter(etat.marcheSuiveur, (v.gain / MISE) * 100);
   }
   etat.releves += releves.length;
   // … et ses derniers vrais échanges au moment où il est repéré.
@@ -161,7 +165,7 @@ export async function passage(dossier, { source = reseau, horloge = () => Date.n
   Object.assign(etat, {
     maj: secondes(), attente: memoire.attente.length,
     terrain: jeu.map((x) => ({ mint: x.mint, pool: x.pool, nom: x.nom, ne: x.ne, prix: x.prix, capi: Math.round(x.capi), var: x.var, vol: Math.round(x.vol[1]), vrais: x.vrais ?? null, acheteurs: x.tx[1]?.[2] ?? 0, vendeurs: x.tx[1]?.[3] ?? 0 })).sort((x, y) => y.vol - x.vol),
-    regles: { sortie: SORTIE, couts: COUTS, portefeuille: PORTEFEUILLE, agents: AGENTS.map(({ id, nom, texte }) => ({ id, nom, texte })) },
+    regles: { sortie: SORTIE, suiveur: SUIVEUR, couts: COUTS, portefeuille: PORTEFEUILLE, agents: AGENTS.map(({ id, nom, texte }) => ({ id, nom, texte })) },
   });
   ecrire("memoire.json", JSON.stringify(memoire));
   ecrire("etat.json", JSON.stringify(etat));

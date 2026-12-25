@@ -36,6 +36,16 @@ seuil de 10 $ écarte les robots qui font des milliers de micro-échanges pour g
 **Correction du 25 décembre 2026.** Jusque-là, un stop était compté pile à −35 %, ce qui embellissait tous les résultats : « Sans vendeurs »
 semblait gagner 5,6 % par trade en juin. Les trades de la première nuit ont été recalculés un par un avec leur vraie courbe.
 
+## Stop fixe ou stop suiveur ?
+
+Chaque achat est vendu de deux façons, pour comparer. Le portefeuille des agents suit la première.
+
+- **Stop fixe** : +100 %, −35 %, ou 6 heures.
+- **Stop suiveur** : +50 %, 20 % sous le plus haut prix atteint, ou 6 heures.
+
+Sur les 112 tokens de la première nuit, le stop suiveur perdait 13,7 % par trade en moyenne, contre 27,3 % pour le stop fixe. Il ne règle pas les
+effondrements : la moitié arrivent alors que le prix est à moins de 20 % de son sommet, et sur 34 effondrements observés à la seconde près, 22 ont duré 2 secondes ou moins.
+
 ## S'il passe trop rarement
 
 GitHub lance les tâches planifiées quand il a de la place : souvent 10 à 30 minutes de retard, parfois plus sur un compte récent.
