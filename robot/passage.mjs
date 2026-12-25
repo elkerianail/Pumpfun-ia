@@ -3,6 +3,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { corriger, courbesRelevees } from "./correction.mjs";
 import { actif, AGENTS, bilanVide, choix, compter, COUTS, foule, PORTEFEUILLE, resultat, SORTIE, suivre, terrain, VERSION } from "./regles.mjs";
 import * as reseau from "./sources.mjs";
 
@@ -16,14 +17,15 @@ const TRADES_GARDES = 80;
 const MISE = PORTEFEUILLE.depart * (PORTEFEUILLE.misePct / 100);
 
 export async function passage(dossier, { source = reseau, horloge = () => Date.now(), dureeMs = 6 * 60_000 } = {}) {
-  const debut = horloge(), fin = debut + dureeMs;
   const secondes = () => Math.floor(horloge() / 1000);
   const lire = (nom) => (existsSync(join(dossier, nom)) ? JSON.parse(readFileSync(join(dossier, nom), "utf8")) : null);
   const ecrire = (nom, contenu) => {
     mkdirSync(dirname(join(dossier, nom)), { recursive: true });
     writeFileSync(join(dossier, nom), contenu);
   };
-  const ancien = lire("etat.json");
+  let ancien = lire("etat.json");
+  if (ancien?.version === 3) ancien = await corriger(ancien, courbesRelevees(dossier, SORTIE.dureeMaxH), (pool, avant) => source.bougies(pool, avant, 400, horloge() + 5 * 60_000));
+  const debut = horloge(), fin = debut + dureeMs;
   const etat = ancien?.version === VERSION ? ancien : { version: VERSION, depuis: secondes(), agents: {}, marche: { ...bilanVide(), ecartes: 0 }, courbe: [], passages: [], releves: 0 };
   const memoire = lire("memoire.json") ?? { vus: {}, attente: [] };
   for (const { id } of AGENTS) etat.agents[id] ??= { solde: PORTEFEUILLE.depart, valeur: PORTEFEUILLE.depart, positions: [], trades: [], bilan: bilanVide(), ecartes: 0 };

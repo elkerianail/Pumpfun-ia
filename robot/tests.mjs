@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
+import { corriger, courbesRelevees } from "./correction.mjs";
 import { eclaircir, passage, tropTot } from "./passage.mjs";
 import { AGENTS, choix, DIPLOME, foule, hasard, prixA, resultat, SORTIE, suivre, terrain } from "./regles.mjs";
 import { echanges, officielles, reserve, usage } from "./sources.mjs";
@@ -60,6 +61,9 @@ test("achat une minute après la décision, stop avant objectif, sortie au bout 
   b[30] = [T0 + 1800, 1, 9, 0.5, 9, 10];
   s = suivre(b, T0, T0 + 7200);
   assert.deepEqual([s.sortie.raison, s.sortie.t], ["stop", T0 + 1800], "stop et objectif dans la même minute");
+  assert.equal(s.sortie.prix, 0.5, "vendu au plus bas de la minute, pas au stop");
+  b[30] = [T0 + 1800, 1.1, 1.2, 0.02, 0.03, 10];
+  assert.equal(suivre(b, T0, T0 + 7200).sortie.prix, 0.02, "effondrement en une seule vente : personne ne sort au stop");
   b[30] = [T0 + 1800, 1, 9, 1, 1, 10];
   assert.equal(suivre(b, T0, T0 + 7200).sortie, null, "une pointe isolée ne se vend pas");
   b[30] = [T0 + 1800, 1, 3, 1, 2.6, 10];
@@ -82,7 +86,6 @@ test("les vrais acheteurs sont comptés une fois, sur 15 minutes", () => {
 test("les coûts sont comptés", () => {
   const aller = pct(resultat(0.05, 1, 1, "temps écoulé") / 0.05);
   assert.ok(aller < -5 && aller > -6, `aller-retour sans mouvement : ${aller}`);
-  assert.ok(resultat(0.05, 1, 0.65, "stop") < resultat(0.05, 1, 0.65, "temps écoulé"));
   assert.ok(Math.abs(pct(resultat(0.05, 1, 2, "objectif") / 0.05) - 89.5) < 1);
 });
 
@@ -229,6 +232,39 @@ test("deux jours de passages : comptes justes, sans connaître le futur", async 
   assert.ok(statSync(join(dossier, "etat.json")).size < 200_000, `état : ${statSync(join(dossier, "etat.json")).size} octets`);
   assert.ok(etat.attente < 100);
   assert.ok(etat.terrain.length > 5 && etat.terrain.every((x) => x.pool.startsWith("R")));
+});
+
+test("correction de la version 3 : chaque trade retrouve son vrai résultat", async () => {
+  const { dossier, m, etat: juste } = await jouer(60);
+  const vieux = JSON.parse(JSON.stringify(juste));
+  vieux.version = 3;
+  juste.regles.agents.forEach(({ id }, i) => {
+    const a = vieux.agents[id];
+    for (const t of a.trades) {
+      if (t.raison !== "stop") continue;
+      const g = resultat(t.mise, t.entree, t.entree * 0.65, "stop", { ...juste.regles.couts, glissementStopPct: 3 });
+      vieux.courbe = vieux.courbe.map((p) => (p[0] < t.fin ? p : p.map((v, k) => (k === i + 1 ? v + g - t.gain : v))));
+      a.solde += g - t.gain;
+      Object.assign(t, { sortie: t.entree * 0.65, gain: g });
+    }
+    a.bilan = { n: 99, gagnants: 99, somme: 99, carres: 99, meilleur: 99, pire: 99 };
+  });
+  assert.ok(vieux.agents.foule.solde > juste.agents.foule.solde, "l'ancien calcul embellissait");
+  let demandes = 0;
+  const neuf = await corriger(vieux, courbesRelevees(dossier, 6), async (pool, avant) => (demandes++, m.jetons.find((j) => j.pool === pool).b.filter(([t]) => t <= avant).slice(-400)));
+  assert.equal(neuf.version, 4);
+  assert.ok(demandes > 0 && demandes < 150, `${demandes} courbes redemandées`);
+  juste.regles.agents.forEach(({ id }, i) => {
+    const [a, b] = [neuf.agents[id], juste.agents[id]];
+    assert.ok(Math.abs(a.solde - b.solde) < 1e-4, `${id} : ${a.solde} au lieu de ${b.solde}`);
+    assert.deepEqual([a.bilan.n, a.bilan.gagnants, a.ecartes], [b.bilan.n, b.bilan.gagnants, 0]);
+    assert.ok(Math.abs(a.bilan.somme - b.bilan.somme) < 0.5);
+    assert.ok(Math.abs(neuf.courbe.at(-1)[i + 1] - juste.courbe.at(-1)[i + 1]) < 1e-3);
+  });
+  assert.ok(Math.abs(neuf.marche.somme / neuf.marche.n - juste.marche.somme / juste.marche.n) < 0.5 && neuf.marche.n === juste.marche.n);
+  // Une courbe introuvable : le trade est écarté, jamais inventé.
+  const sans = await corriger({ ...JSON.parse(JSON.stringify(juste)), version: 3 }, [], async () => null);
+  assert.ok(Object.values(sans.agents).every((a) => a.trades.length === 0 && a.solde === 1 && a.bilan.n === 0));
 });
 
 test("sources en panne : rien ne se perd, rien ne s'invente", async () => {

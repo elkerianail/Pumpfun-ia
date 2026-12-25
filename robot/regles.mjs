@@ -5,7 +5,7 @@ export const DIPLOME = 410.8;
 
 /** Même façon de vendre pour tous : seule la façon d'acheter est mise à l'épreuve. */
 export const SORTIE = { gainPct: 100, stopPct: 35, dureeMaxH: 6 };
-export const COUTS = { fraisPct: 1.25, prioriteSol: 0.0003, glissementPct: 1, glissementStopPct: 3 };
+export const COUTS = { fraisPct: 1.25, prioriteSol: 0.0003, glissementPct: 1, glissementStopPct: 1 };
 export const PORTEFEUILLE = { depart: 1, misePct: 5, positionsMax: 10 };
 
 const H = 3600;
@@ -18,20 +18,21 @@ const vendeurs = (x) => part(x.tx[1]?.[3] ?? 0, acheteurs(x));
  * Règles figées le 24 décembre 2026, avant le premier trade compté. Les changer remet les résultats à zéro : changer VERSION.
  * `veut` : le token remplit les conditions. `note` : à conditions remplies, le mieux noté est acheté.
  *
- * Le favori vient d'une étude de 1 962 tokens diplômés de juin 2026 (jeu de données ian05012/solana-memecoin-dataset), avec
- * la même façon de vendre et 5,6 % de coûts. Un achat par token, moyenne par trade et marge à 95 %, vendeurs et acheteurs
- * différents comptés sur 15 minutes parmi les échanges d'au moins 10 $, comme ici :
- *   au plus 0,15 vendeur par acheteur : +4,9 % [−1,4 ; +11,3], 317 trades, positif dans les trois périodes ;
- *   sans le seuil de 10 $ : +5,6 % [−0,6 ; +11,9], 311 trades ;
- *   plus de 0,3 vendeur par acheteur : −15,6 % [−19,1 ; −12,1], 696 trades. Tous les tokens : −11,3 %.
- * Le seuil de 10 $ écarte les robots de décembre, qui font des milliers d'échanges à 0,20 $ pour gonfler l'activité. Il a été
- * ajouté le 24 décembre à 16 h, juste après son premier achat, qui respectait déjà cette condition (202 acheteurs, 20 vendeurs).
- * Aucun autre signe n'y gagnait : les trois agents suivants sont là pour essayer autre chose, sans promesse.
+ * « Sans vendeurs » vient d'une étude de 1 962 tokens diplômés de juin 2026 (jeu de données ian05012/solana-memecoin-dataset), avec
+ * la même façon de vendre et 5,6 % de coûts. Un achat par token, moyenne par trade et marge à 95 % :
+ *                                          stop vendu pile à −35 %       stop vendu à un prix réaliste
+ *   au plus 0,15 vendeur par acheteur      +5,6 % [−0,6 ; +11,9]         −9,8 % [−17,4 ; −2,0]     311 trades
+ *   tous les tokens                        −11,3 % [−13,4 ; −9,2]        −21,2 % [−23,7 ; −18,8]   1 962 trades
+ * La première colonne était l'erreur du 24 décembre : ces tokens perdent souvent 90 % en une seule vente, donc personne ne vend à
+ * −35 %. La règle perd moins que les autres, mais elle perd. Aucun autre signe de juin ne gagne de façon sûre.
+ * Le seuil de 10 $ écarte les robots de décembre, qui font des milliers d'échanges à 0,20 $ pour gonfler l'activité.
+ *
+ * Version 4, le 25 décembre 2026 : un stop est vendu au plus bas prix de sa minute. Les trades de la version 3 ont été recalculés.
  */
-export const VERSION = 3;
+export const VERSION = 4;
 export const AGENTS = [
   {
-    id: "sans-vendeurs", nom: "Sans vendeurs", texte: "Beaucoup d'acheteurs et presque aucun vendeur depuis 15 minutes, sans compter les micro-échanges des robots. Le favori : la seule règle qui gagnait sur 1 962 tokens de juin. Il achète rarement.",
+    id: "sans-vendeurs", nom: "Sans vendeurs", texte: "Beaucoup d'acheteurs et presque aucun vendeur depuis 15 minutes, sans compter les micro-échanges des robots. Sur 1 962 tokens de juin, c'est la règle qui perdait le moins.",
     veut: (x, now) => (x.vrais?.acheteurs ?? 0) >= 40 && x.vrais.vendeurs <= 0.15 * x.vrais.acheteurs && now - x.ne >= 120,
     note: (x) => -x.vrais.vendeurs / x.vrais.acheteurs,
   },
@@ -104,7 +105,8 @@ export function prixA(bougies, t) {
 
 /**
  * Suit minute par minute un achat décidé à `t0` et exécuté une minute plus tard.
- * Dans une même minute, le stop passe avant l'objectif : c'est le cas le moins favorable.
+ * Dans une même minute, le stop passe avant l'objectif, et il est vendu au plus bas prix de cette minute : beaucoup de tokens
+ * perdent 90 % en une seule vente, et aucun robot n'est assez rapide pour sortir avant.
  * Rend { entree, sortie: {t, prix, raison} | null, dernier, plusHaut }, ou null si le prix d'achat n'est pas encore connu.
  */
 export function suivre(bougies, t0, jusqua, r = SORTIE) {
@@ -116,7 +118,7 @@ export function suivre(bougies, t0, jusqua, r = SORTIE) {
   for (const [t, ouverture, haut, bas, cloture] of bougies) {
     if (t <= tEntree) continue; // la minute de l'achat ne compte pas
     if (t >= fin || t + 60 > jusqua) break;
-    if (bas <= stop) return { entree, sortie: { t, prix: Math.min(ouverture, stop), raison: "stop" }, dernier: stop, plusHaut };
+    if (bas <= stop) return { entree, sortie: { t, prix: bas, raison: "stop" }, dernier: bas, plusHaut };
     // Une pointe d'un instant ne se vend pas : le prix doit dépasser un peu l'objectif et ne pas s'effondrer dans la minute.
     if (haut >= but * 1.03 && Math.max(ouverture, cloture) >= but * 0.7) return { entree, sortie: { t, prix: but, raison: "objectif" }, dernier: but, plusHaut: Math.max(plusHaut, haut) };
     dernier = cloture;

@@ -25,14 +25,16 @@ Toutes les 30 minutes environ :
 Tous achètent dans le même groupe de tokens : diplômés de pump.fun depuis moins de 3 jours, au moins 1 000 $ échangés en 15 minutes, et toujours dans la réserve officielle créée par pump.fun.
 Tous vendent de la même façon : +100 %, −35 %, ou au bout de 6 heures. Mise : 5 % du portefeuille.
 
-Coûts comptés : 1,25 % de frais et 1 % de glissement à l'achat comme à la vente (3 % sur un stop), 0,0003 SOL de priorité par transaction, achat une minute après la décision.
+Coûts comptés : 1,25 % de frais et 1 % de glissement à l'achat comme à la vente, 0,0003 SOL de priorité par transaction, achat une minute après la décision. Un stop est vendu au **plus bas prix de sa minute** : beaucoup de ces tokens perdent 90 % en une seule vente, et aucun robot ne sort avant.
 
 Les règles sont figées le 24 décembre 2026, avant le premier trade compté. Les changer remet les compteurs à zéro.
 
-**Sans vendeurs** est le favori. Sur 1 962 tokens diplômés de juin 2026, avec les mêmes coûts et la même façon de vendre, c'est la seule
-règle qui gagnait : +4,9 % par trade en moyenne sur 317 achats, avec une marge d'erreur de −1,4 % à +11,3 %. Acheter tous les tokens
-perdait 11,3 % par trade. Le seuil de 10 $ écarte les robots qui font des milliers de micro-échanges pour gonfler l'activité. Rien ne dit que ce qui marchait en juin marche encore : c'est ce que le robot mesure. Les trois agents suivants essaient autre
-chose, sans promesse.
+**Aucune règle connue ne gagne pour l'instant.** Sur 1 962 tokens diplômés de juin 2026, avec des ventes au stop réalistes, « Sans vendeurs »
+perdait environ 10 % par trade, et acheter tous les tokens environ 21 %. C'est donc la règle qui perd le moins, pas une règle qui gagne. Le
+seuil de 10 $ écarte les robots qui font des milliers de micro-échanges pour gonfler l'activité.
+
+**Correction du 25 décembre 2026.** Jusque-là, un stop était compté pile à −35 %, ce qui embellissait tous les résultats : « Sans vendeurs »
+semblait gagner 5,6 % par trade en juin. Les trades de la première nuit ont été recalculés un par un avec leur vraie courbe.
 
 ## S'il passe trop rarement
 
