@@ -4392,9 +4392,9 @@ function average(b) {
   if (b.n < 5) return { mean, margin: null };
   return { mean, margin: 1.96 * Math.sqrt(Math.max(0, b.carres - b.n * mean * mean) / (b.n - 1) / b.n) };
 }
-function nextPass(now) {
-  const hour = Math.floor(now / HOUR2) * HOUR2;
-  return [7, 37, 67].map((m) => hour + m * 6e4).find((t) => t > now);
+function nextPass(last, now) {
+  const next = last + HOUR2 / 2;
+  return next > now ? next : null;
 }
 function robotVerdict(s, now) {
   const rows = s.regles.agents.filter((a) => a.id !== CHANCE).map((a) => ({ nom: a.nom, n: s.agents[a.id].bilan.n, ...average(s.agents[a.id].bilan) }));
@@ -4501,6 +4501,7 @@ var RobotView = class {
   /** Bandeau : cinq wagons sur leur rail. La ligne de départ est au milieu, à 1 SOL. */
   race(now) {
     const s = this.state;
+    const next = s && nextPass(this.last(), now);
     if (!s) return `<h2>Le robot</h2><p>Il joue sur GitHub, jour et nuit, avec de l'argent fictif.</p>`;
     const rows = this.agents().sort((a, b) => b.gain - a.gain);
     const wide = Math.max(5, ...rows.map((r) => Math.abs(r.gain) * 1.12));
@@ -4515,7 +4516,7 @@ var RobotView = class {
       <p>Chacun part avec ${num(s.regles.portefeuille.depart)} SOL fictif, sur de vrais tokens pump.fun.</p>
       <ol class="course">${rows.map(lane).join("")}</ol>
       <p class="depart"><span>départ</span></p>
-      <p class="passage">${this.silent(now) ? `Dernier passage ${since(this.last(), now)}.` : `Dernier passage ${since(this.last(), now)}, prochain vers ${clock(nextPass(now))}.`}</p>`;
+      <p class="passage">${this.silent(now) ? `Dernier passage ${since(this.last(), now)}.` : `Dernier passage ${since(this.last(), now)}, prochain ${next ? `vers ${clock(next)}` : "d'un moment à l'autre"}.`}</p>`;
   }
   html(now, caged2) {
     const s = this.state;
@@ -5247,7 +5248,7 @@ var App = class {
       rpcUrl: "https://demo.invalid/",
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.5.2",
+      version: "1.5.3",
       saved,
       past,
       connect: this.market.connect,
@@ -5267,7 +5268,7 @@ var App = class {
       rpcUrl: this.rpcUrl,
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.5.2",
+      version: "1.5.3",
       ...saved ? { saved } : {},
       creditsPerDay: DAILY_CREDITS,
       ...today ? { today } : {},
@@ -5291,7 +5292,7 @@ var App = class {
     this.recordings = await this.store.recordings().catch(() => []);
     const run = await this.store.get("run").catch(() => void 0);
     if (run && await this.store.get("active").catch(() => false)) this.startReal(run);
-    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.5.2", saved: run });
+    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.5.3", saved: run });
   }
   shutdown() {
     this.engine?.halt();
@@ -5982,7 +5983,7 @@ var App = class {
         <p class="note">${this.store.durable ? `${many(this.recordings.length, "token")} ${mode === "demo" ? "inventés" : "en mémoire"} pour le labo.` : "Ce navigateur refuse la mémoire : tout sera oublié à la fermeture."}</p>
         <div class="rang"><button class="bouton leger petit" type="button" data-do="effacer">${this.confirmErase ? "Confirmer : tout effacer" : "Tout effacer"}</button></div>
         ${this.confirmErase ? `<p class="note">Efface la clé, la mesure et les tokens enregistrés sur cet appareil. Impossible à annuler.</p>` : ""}</section>
-      <p class="note">Version ${"1.5.2"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
+      <p class="note">Version ${"1.5.3"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
   }
   // ---------------------------------------------------------------- textes à copier
   report() {
@@ -5991,7 +5992,7 @@ var App = class {
     const s = e.trader.state;
     const all = statsOf(s.trades, s.start, s.misses);
     return [
-      `RAPPORT pumpfun-desk ${"1.5.2"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
+      `RAPPORT pumpfun-desk ${"1.5.3"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
       `Début ${new Date(e.startedAt).toISOString()}, rapport ${(/* @__PURE__ */ new Date()).toISOString()}`,
       `Règles ${fingerprint(e.rules)}`,
       `Solde ${num(e.trader.equity(), 6)} SOL pour ${num(s.start, 3)} au départ, ${s.positions.length} position(s) ouverte(s)`,

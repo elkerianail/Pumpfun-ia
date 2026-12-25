@@ -152,10 +152,10 @@ export function average(b: Tally): { mean: number; margin: number | null } {
   return { mean, margin: 1.96 * Math.sqrt(Math.max(0, b.carres - b.n * mean * mean) / (b.n - 1) / b.n) };
 }
 
-/** GitHub lance le robot à 7 et 37 minutes de chaque heure, souvent avec un peu de retard. */
-export function nextPass(now: number): number {
-  const hour = Math.floor(now / HOUR) * HOUR;
-  return [7, 37, 67].map((m) => hour + m * 60_000).find((t) => t > now)!;
+/** Chaque passage programme le suivant, une demi-heure plus tard environ. null : il est attendu d'un moment à l'autre. */
+export function nextPass(last: number, now: number): number | null {
+  const next = last + HOUR / 2;
+  return next > now ? next : null;
 }
 
 export interface Verdict {

@@ -36,9 +36,9 @@ test("moyenne et marge d'erreur", () => {
 
 test("heure du prochain passage", () => {
   const at = (h: number, m: number) => Date.UTC(2026, 11, 24, h, m);
-  assert.equal(nextPass(at(12, 0)), at(12, 7));
-  assert.equal(nextPass(at(12, 7)), at(12, 37));
-  assert.equal(nextPass(at(12, 50)), at(13, 7));
+  assert.equal(nextPass(at(12, 0), at(12, 10)), at(12, 30));
+  assert.equal(nextPass(at(12, 50), at(13, 19)), at(13, 20));
+  assert.equal(nextPass(at(12, 0), at(12, 41)), null);
 });
 
 test("jugement : prudent, et jamais avant 200 trades", () => {

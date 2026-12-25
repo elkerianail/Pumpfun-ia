@@ -119,6 +119,7 @@ export class RobotView {
   /** Bandeau : cinq wagons sur leur rail. La ligne de départ est au milieu, à 1 SOL. */
   race(now: number): string {
     const s = this.state;
+    const next = s && nextPass(this.last(), now);
     if (!s) return `<h2>Le robot</h2><p>Il joue sur GitHub, jour et nuit, avec de l'argent fictif.</p>`;
     const rows = this.agents().sort((a, b) => b.gain - a.gain);
     const wide = Math.max(5, ...rows.map((r) => Math.abs(r.gain) * 1.12));
@@ -133,7 +134,7 @@ export class RobotView {
       <p>Chacun part avec ${num(s.regles.portefeuille.depart)}\u00a0SOL fictif, sur de vrais tokens pump.fun.</p>
       <ol class="course">${rows.map(lane).join("")}</ol>
       <p class="depart"><span>départ</span></p>
-      <p class="passage">${this.silent(now) ? `Dernier passage ${since(this.last(), now)}.` : `Dernier passage ${since(this.last(), now)}, prochain vers ${clock(nextPass(now))}.`}</p>`;
+      <p class="passage">${this.silent(now) ? `Dernier passage ${since(this.last(), now)}.` : `Dernier passage ${since(this.last(), now)}, prochain ${next ? `vers ${clock(next)}` : "d'un moment à l'autre"}.`}</p>`;
   }
 
   html(now: number, caged: string): string {
