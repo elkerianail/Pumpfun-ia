@@ -160,6 +160,7 @@ export class RobotView {
     return `${warn}<div class="col">
       <section class="verdict o1"><h2>${title}</h2><p>${text}</p><div class="jalon" role="img" aria-label="${v.n} trades sur ${v.goal}"><i style="width:${Math.min(100, (v.n / v.goal) * 100).toFixed(1)}%"></i></div></section>
       ${this.margins()}
+      ${this.stops()}
       <section class="o4"><h2>${trades.length ? "Derniers trades finis" : "Aucun trade fini"}</h2>${trades.length ? this.list("trades", trades.slice(0, 40).map((t) => this.tradeRow(t.trade, t.who.join(", "))), (n) => `Voir les ${n} derniers trades`) : `<p class="libre">Le robot vend à +${s.regles.sortie.gainPct}\u00a0%, à −${s.regles.sortie.stopPct}\u00a0%, ou au bout de ${s.regles.sortie.dureeMaxH} heures.</p>`}</section></div>
       <div class="col">
       <section class="o2"><h2>${open.length ? many(open.length, "position ouverte", "positions ouvertes") : "Aucune position ouverte"}</h2>
@@ -186,6 +187,20 @@ export class RobotView {
       <ul class="marges">${rows.map((r) => `<li${r.quiet ? ` class="sort"` : ""}><span>${esc(r.nom)}<small class="n">${many(r.b.n, "trade")}</small></span>
         <span class="zero"><i style="left:${x(r.mean - r.margin!).toFixed(1)}%;right:${(100 - x(r.mean + r.margin!)).toFixed(1)}%"></i><b style="left:${x(r.mean).toFixed(1)}%"></b></span>
         <span class="n">${spct(r.mean)}<small>± ${num(r.margin!, 1)}</small></span></li>`).join("")}</ul></section>`;
+  }
+
+  /** Les mêmes achats, vendus avec un stop fixe ou un stop qui suit le prix. */
+  private stops(): string {
+    const s = this.state!;
+    const { sortie, suiveur } = s.regles;
+    if (!suiveur || !s.marcheSuiveur?.n) return "";
+    const rows = [...s.regles.agents.map((a) => [a.nom, s.agents[a.id]!.bilan, s.agents[a.id]!.bilanSuiveur] as const), ["Tous les tokens", s.marche, s.marcheSuiveur] as const].filter(([, a, b]) => a.n && b?.n);
+    const cell = (mine: number, other: number) => `<td${mine > other ? ` class="mieux"` : ""}>${spct(mine)}</td>`;
+    return `<section class="o3"><h2>Stop fixe ou suiveur ?</h2><p class="note">Les mêmes achats, vendus de deux façons. Fixe : à +${sortie.gainPct} % ou à −${sortie.stopPct} %. Suiveur : à +${suiveur.gainPct} %, ou ${suiveur.suiveurPct} % sous le plus haut prix atteint.</p>
+      <table class="duel"><thead><tr><th scope="col">Moyenne par trade</th><th scope="col">Fixe</th><th scope="col">Suiveur</th></tr></thead><tbody>${rows.map(([nom, a, b]) => {
+        const [x, y] = [average(a).mean, average(b!).mean];
+        return `<tr><th scope="row">${esc(nom)}</th>${cell(x, y)}${cell(y, x)}</tr>`;
+      }).join("")}</tbody></table></section>`;
   }
 
   /** Plusieurs agents achètent souvent le même token au même passage : une seule ligne. */
@@ -312,7 +327,8 @@ export class RobotView {
     const about = p
       ? `Achat fictif ${since(p.t * 1000, now)}. Résultat si on vendait maintenant, frais compris. Vente à +${sortie.gainPct}\u00a0%, à −${sortie.stopPct}\u00a0%, ou à ${clock((p.t + 60 + sortie.dureeMaxH * 3600) * 1000)}.`
       : t ? `${SOLD[t.raison] ?? "Vendu"} le ${day(t.fin * 1000)} à ${clock(t.fin * 1000)}, après ${lasting(Math.max(1, Math.round((t.fin - t.t) / 60) - 1) * MINUTE)}. Résultat net de frais.${t.raison === "stop" && v! < -sortie.stopPct - 10 ? ` Le prix s'est effondré trop vite pour sortir à −${sortie.stopPct}\u00a0%.` : ""}` : "";
-    return `${head(x.nom)}<section>${v === null ? "" : `<p class="gros n" style="font-size:46px">${arrow(v)}${spct(v)}</p>`}<p>${about}</p>
+    const other = t?.suiveur ? `<p class="note">Avec le stop suiveur\u00a0: ${spct((t.suiveur.gain / t.mise) * 100)}, vendu à ${clock(t.suiveur.t * 1000)}.</p>` : "";
+    return `${head(x.nom)}<section>${v === null ? "" : `<p class="gros n" style="font-size:46px">${arrow(v)}${spct(v)}</p>`}<p>${about}</p>${other}
         ${x.token ? `<dl class="chiffres"><div><dt>Valeur totale</dt><dd>${dollars(x.token.capi)}</dd></div><div><dt>En 1 heure</dt><dd>${pc(live?.h1 ?? x.token.var[3])}</dd></div>
           <div><dt>En 5 minutes</dt><dd>${pc(live?.m5 ?? x.token.var[0])}</dd></div><div><dt>Échangés en 15\u00a0min</dt><dd>${dollars(x.token.vol)}<small>${many(x.token.acheteurs, "acheteur")}, ${many(x.token.vendeurs, "vendeur")}</small></dd></div></dl>` : ""}</section>
       ${x.pool ? `<section><h3>Vrai prix, minute par minute</h3><div id="fiche-prix" class="graphe" data-keep></div>${curve && typeof curve === "object" && "error" in curve ? `<p class="note">${esc(curve.error)}.</p>` : ""}</section>` : ""}

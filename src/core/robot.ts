@@ -38,6 +38,8 @@ export interface RobotTrade {
   gain: number;
   haut: number;
   pool?: string;
+  /** Le même achat, vendu avec un stop suiveur. */
+  suiveur?: { t: number; prix: number; raison: string; gain: number } | null;
 }
 export interface RobotAgent {
   solde: number;
@@ -45,6 +47,7 @@ export interface RobotAgent {
   positions: RobotPosition[];
   trades: RobotTrade[];
   bilan: Tally;
+  bilanSuiveur?: Tally;
   ecartes: number;
 }
 export interface RobotToken {
@@ -68,6 +71,7 @@ export interface RobotState {
   maj: number;
   agents: Record<string, RobotAgent>;
   marche: Tally & { ecartes: number };
+  marcheSuiveur?: Tally;
   /** Heure, puis valeur de chaque portefeuille dans l'ordre des agents. */
   courbe: number[][];
   passages: { t: number; s: number; pages: number; actifs: number; jeu: number }[];
@@ -75,6 +79,7 @@ export interface RobotState {
   releves: number;
   regles: {
     sortie: { gainPct: number; stopPct: number; dureeMaxH: number };
+    suiveur?: { gainPct: number; suiveurPct: number; dureeMaxH: number };
     couts: { fraisPct: number; prioriteSol: number; glissementPct: number; glissementStopPct: number };
     portefeuille: { depart: number; misePct: number; positionsMax: number };
     agents: { id: string; nom: string; texte: string }[];

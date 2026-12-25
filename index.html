@@ -129,6 +129,8 @@ pre{margin:0;padding:14px;border-radius:8px;background:var(--pose);font:14px/1.5
 .marges li{display:grid;grid-template-columns:minmax(104px,31%) 1fr 66px;gap:12px;align-items:center;font-size:15px;line-height:1.25;border-top:1px solid var(--trait);padding:7px 0}.marges small{display:block}.marges li>:first-child{font-weight:600}.marges li>:last-child{text-align:right;font-weight:600}
 .zero{position:relative;height:30px}.zero::before{content:"";position:absolute;left:50%;top:-8px;bottom:-8px;width:1px;background:var(--encre2)}.zero i{position:absolute;top:14px;height:3px;border-radius:2px;background:var(--encre)}.zero b{position:absolute;top:9px;width:13px;height:13px;margin-left:-6.5px;border-radius:50%;background:var(--encre);box-shadow:0 0 0 2px var(--fond)}.marges .sort i,.marges .sort b{background:var(--encre2)}
 
+.duel{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}.duel th,.duel td{padding:9px 0 9px 12px;border-top:1px solid var(--trait);text-align:right;font-weight:400;white-space:nowrap}.duel th:first-child{padding-left:0;text-align:left;font-weight:600}.duel thead th{border:0;padding-top:0;color:var(--encre2);font-weight:600}.duel .mieux{font-weight:800}
+
 #onglets{position:fixed;z-index:6;inset:auto 0 0;display:grid;grid-template-columns:repeat(6,1fr);background:var(--fond);border-top:1px solid var(--trait);padding:0 max(4px,env(safe-area-inset-left,0px)) env(safe-area-inset-bottom,0px)}
 #onglets a{display:grid;justify-items:center;align-content:center;gap:2px;height:65px;text-decoration:none;font-size:13px;font-weight:600;color:var(--encre2)}#onglets [aria-current]{color:var(--encre)}#onglets [aria-current] svg{stroke:var(--rail);stroke-width:2.6}
 dialog{border:0;padding:0;color:var(--encre);background:var(--fond);width:min(100%,640px);max-width:none;max-height:min(92dvh,900px);margin:auto auto 0;border-radius:16px 16px 0 0;overflow:auto;overscroll-behavior:contain}
@@ -4539,6 +4541,7 @@ var RobotView = class {
     return `${warn}<div class="col">
       <section class="verdict o1"><h2>${title}</h2><p>${text}</p><div class="jalon" role="img" aria-label="${v.n} trades sur ${v.goal}"><i style="width:${Math.min(100, v.n / v.goal * 100).toFixed(1)}%"></i></div></section>
       ${this.margins()}
+      ${this.stops()}
       <section class="o4"><h2>${trades.length ? "Derniers trades finis" : "Aucun trade fini"}</h2>${trades.length ? this.list("trades", trades.slice(0, 40).map((t) => this.tradeRow(t.trade, t.who.join(", "))), (n) => `Voir les ${n} derniers trades`) : `<p class="libre">Le robot vend à +${s.regles.sortie.gainPct} %, à −${s.regles.sortie.stopPct} %, ou au bout de ${s.regles.sortie.dureeMaxH} heures.</p>`}</section></div>
       <div class="col">
       <section class="o2"><h2>${open.length ? many(open.length, "position ouverte", "positions ouvertes") : "Aucune position ouverte"}</h2>
@@ -4564,6 +4567,19 @@ var RobotView = class {
       <ul class="marges">${rows.map((r) => `<li${r.quiet ? ` class="sort"` : ""}><span>${esc(r.nom)}<small class="n">${many(r.b.n, "trade")}</small></span>
         <span class="zero"><i style="left:${x(r.mean - r.margin).toFixed(1)}%;right:${(100 - x(r.mean + r.margin)).toFixed(1)}%"></i><b style="left:${x(r.mean).toFixed(1)}%"></b></span>
         <span class="n">${spct(r.mean)}<small>± ${num(r.margin, 1)}</small></span></li>`).join("")}</ul></section>`;
+  }
+  /** Les mêmes achats, vendus avec un stop fixe ou un stop qui suit le prix. */
+  stops() {
+    const s = this.state;
+    const { sortie, suiveur } = s.regles;
+    if (!suiveur || !s.marcheSuiveur?.n) return "";
+    const rows = [...s.regles.agents.map((a) => [a.nom, s.agents[a.id].bilan, s.agents[a.id].bilanSuiveur]), ["Tous les tokens", s.marche, s.marcheSuiveur]].filter(([, a, b]) => a.n && b?.n);
+    const cell2 = (mine, other) => `<td${mine > other ? ` class="mieux"` : ""}>${spct(mine)}</td>`;
+    return `<section class="o3"><h2>Stop fixe ou suiveur ?</h2><p class="note">Les mêmes achats, vendus de deux façons. Fixe : à +${sortie.gainPct} % ou à −${sortie.stopPct} %. Suiveur : à +${suiveur.gainPct} %, ou ${suiveur.suiveurPct} % sous le plus haut prix atteint.</p>
+      <table class="duel"><thead><tr><th scope="col">Moyenne par trade</th><th scope="col">Fixe</th><th scope="col">Suiveur</th></tr></thead><tbody>${rows.map(([nom, a, b]) => {
+      const [x, y] = [average(a).mean, average(b).mean];
+      return `<tr><th scope="row">${esc(nom)}</th>${cell2(x, y)}${cell2(y, x)}</tr>`;
+    }).join("")}</tbody></table></section>`;
   }
   /** Plusieurs agents achètent souvent le même token au même passage : une seule ligne. */
   holdings() {
@@ -4679,7 +4695,8 @@ var RobotView = class {
     const curve = this.curves.get(key);
     const live = this.live.get(x.pool);
     const about = p ? `Achat fictif ${since(p.t * 1e3, now)}. Résultat si on vendait maintenant, frais compris. Vente à +${sortie.gainPct} %, à −${sortie.stopPct} %, ou à ${clock((p.t + 60 + sortie.dureeMaxH * 3600) * 1e3)}.` : t ? `${SOLD[t.raison] ?? "Vendu"} le ${day(t.fin * 1e3)} à ${clock(t.fin * 1e3)}, après ${lasting(Math.max(1, Math.round((t.fin - t.t) / 60) - 1) * MINUTE)}. Résultat net de frais.${t.raison === "stop" && v < -sortie.stopPct - 10 ? ` Le prix s'est effondré trop vite pour sortir à −${sortie.stopPct} %.` : ""}` : "";
-    return `${head2(x.nom)}<section>${v === null ? "" : `<p class="gros n" style="font-size:46px">${arrow(v)}${spct(v)}</p>`}<p>${about}</p>
+    const other = t?.suiveur ? `<p class="note">Avec le stop suiveur : ${spct(t.suiveur.gain / t.mise * 100)}, vendu à ${clock(t.suiveur.t * 1e3)}.</p>` : "";
+    return `${head2(x.nom)}<section>${v === null ? "" : `<p class="gros n" style="font-size:46px">${arrow(v)}${spct(v)}</p>`}<p>${about}</p>${other}
         ${x.token ? `<dl class="chiffres"><div><dt>Valeur totale</dt><dd>${dollars(x.token.capi)}</dd></div><div><dt>En 1 heure</dt><dd>${pc(live?.h1 ?? x.token.var[3])}</dd></div>
           <div><dt>En 5 minutes</dt><dd>${pc(live?.m5 ?? x.token.var[0])}</dd></div><div><dt>Échangés en 15 min</dt><dd>${dollars(x.token.vol)}<small>${many(x.token.acheteurs, "acheteur")}, ${many(x.token.vendeurs, "vendeur")}</small></dd></div></dl>` : ""}</section>
       ${x.pool ? `<section><h3>Vrai prix, minute par minute</h3><div id="fiche-prix" class="graphe" data-keep></div>${curve && typeof curve === "object" && "error" in curve ? `<p class="note">${esc(curve.error)}.</p>` : ""}</section>` : ""}
@@ -5248,7 +5265,7 @@ var App = class {
       rpcUrl: "https://demo.invalid/",
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.5.3",
+      version: "1.6",
       saved,
       past,
       connect: this.market.connect,
@@ -5268,7 +5285,7 @@ var App = class {
       rpcUrl: this.rpcUrl,
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.5.3",
+      version: "1.6",
       ...saved ? { saved } : {},
       creditsPerDay: DAILY_CREDITS,
       ...today ? { today } : {},
@@ -5292,7 +5309,7 @@ var App = class {
     this.recordings = await this.store.recordings().catch(() => []);
     const run = await this.store.get("run").catch(() => void 0);
     if (run && await this.store.get("active").catch(() => false)) this.startReal(run);
-    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.5.3", saved: run });
+    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.6", saved: run });
   }
   shutdown() {
     this.engine?.halt();
@@ -5983,7 +6000,7 @@ var App = class {
         <p class="note">${this.store.durable ? `${many(this.recordings.length, "token")} ${mode === "demo" ? "inventés" : "en mémoire"} pour le labo.` : "Ce navigateur refuse la mémoire : tout sera oublié à la fermeture."}</p>
         <div class="rang"><button class="bouton leger petit" type="button" data-do="effacer">${this.confirmErase ? "Confirmer : tout effacer" : "Tout effacer"}</button></div>
         ${this.confirmErase ? `<p class="note">Efface la clé, la mesure et les tokens enregistrés sur cet appareil. Impossible à annuler.</p>` : ""}</section>
-      <p class="note">Version ${"1.5.3"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
+      <p class="note">Version ${"1.6"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
   }
   // ---------------------------------------------------------------- textes à copier
   report() {
@@ -5992,7 +6009,7 @@ var App = class {
     const s = e.trader.state;
     const all = statsOf(s.trades, s.start, s.misses);
     return [
-      `RAPPORT pumpfun-desk ${"1.5.3"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
+      `RAPPORT pumpfun-desk ${"1.6"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
       `Début ${new Date(e.startedAt).toISOString()}, rapport ${(/* @__PURE__ */ new Date()).toISOString()}`,
       `Règles ${fingerprint(e.rules)}`,
       `Solde ${num(e.trader.equity(), 6)} SOL pour ${num(s.start, 3)} au départ, ${s.positions.length} position(s) ouverte(s)`,
