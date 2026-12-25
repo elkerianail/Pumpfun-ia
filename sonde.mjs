@@ -1,26 +1,18 @@
-// Essai ponctuel : quelles pages montrent les tokens tout juste diplômés ?
-import { gecko, officielles, relire, reserve, usage } from "./sources.mjs";
-const fin = Date.now() + 9 * 60_000, now = Date.now() / 1000;
-const vus = new Map();
-const pages = [];
-const lire = async (nom, path) => {
-  const r = await gecko(path, fin);
-  const L = r?.data ?? [], x = L.map(reserve).filter(Boolean);
-  const ages = L.map((p) => (now - Date.parse(p.attributes.pool_created_at) / 1000) / 60);
-  const dex = {}; for (const p of L) dex[p.relationships.dex.data.id] = (dex[p.relationships.dex.data.id] ?? 0) + 1;
-  const jeunes = x.filter((y) => y.dex === "pumpswap" && y.mint.endsWith("pump") && now - y.ne < 2 * 3600);
-  let neufs = 0;
-  for (const y of jeunes) if (!vus.has(y.mint)) (vus.set(y.mint, { ...y, page: nom }), neufs++);
-  pages.push([nom, L.length, Math.min(...ages).toFixed(1), Math.max(...ages).toFixed(1), JSON.stringify(dex), `jeunes ${jeunes.length}`, `neufs ${neufs}`].join(" | "));
-};
-for (let p = 1; p <= 10; p++) await lire(`5m-${p}`, `/trending_pools?duration=5m&page=${p}`);
-for (let p = 1; p <= 6; p++) await lire(`1h-${p}`, `/trending_pools?duration=1h&page=${p}`);
-for (let p = 1; p <= 6; p++) await lire(`new-${p}`, `/new_pools?page=${p}`);
-for (const s of ["h24_volume_usd_desc", "h24_tx_count_desc"]) for (let p = 1; p <= 3; p++) await lire(`${s.slice(0, 8)}-${p}`, `/dexes/pumpswap/pools?sort=${s}&page=${p}`);
-console.log(pages.join("\n"));
-const mints = [...vus.keys()], off = await officielles(mints, fin), frais = await relire([...off.values()].filter(Boolean), fin);
-for (const y of frais.sort((a, b) => b.ne - a.ne)) {
-  const t = y.tx[1] ?? [0, 0, 0, 0], u = y.tx[3] ?? [0, 0, 0, 0];
-  console.log("JEUNE", vus.get(y.mint).page.padEnd(10), y.nom.padEnd(14), "âge", Math.round((now - y.ne) / 60), "min capi", Math.round(y.capi / y.sol), "vol15", Math.round(y.vol[1] ?? 0), "ach15", t[2], "v/a15", (t[3] / Math.max(1, t[2])).toFixed(2), "v/a1h", (u[3] / Math.max(1, u[2])).toFixed(2), "$/trade", ((y.vol[1] ?? 0) / Math.max(1, t[0] + t[1])).toFixed(1));
+// Essai ponctuel : comment se passent les effondrements, à la seconde près ? Échanges publics d'au moins 10 $.
+import { readFileSync } from "node:fs";
+import { gecko, usage } from "./sources.mjs";
+const fin = Date.now() + 12 * 60_000;
+for (const { pool, t, prec, haut } of JSON.parse(readFileSync("rugs.json"))) {
+  const r = await gecko(`/pools/${pool}/trades?trade_volume_in_usd_greater_than=10`, fin);
+  if (!r?.data) { console.log("RUG", JSON.stringify({ pool, vide: true })); continue; }
+  const w = new Map();
+  const L = r.data.map((x) => x.attributes).map((a) => {
+    const s = Math.round(Date.parse(a.block_timestamp) / 1000) - t, vente = a.kind === "sell";
+    const prix = vente ? a.to_token_amount / a.from_token_amount : a.from_token_amount / a.to_token_amount;
+    if (!w.has(a.tx_from_address)) w.set(a.tx_from_address, w.size);
+    return [s, a.block_number, vente ? -1 : 1, Number((prix / prec).toPrecision(3)), Math.round(a.volume_in_usd), w.get(a.tx_from_address)];
+  }).sort((a, b) => a[1] - b[1]);
+  const dans = L.filter((x) => x[0] >= -120 && x[0] <= 120);
+  console.log("RUG", JSON.stringify({ pool, haut: Number((haut / prec).toFixed(2)), n: L.length, debut: L[0]?.[0], dans }));
 }
 console.log("usage", JSON.stringify(usage));
