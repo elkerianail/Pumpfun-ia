@@ -64,9 +64,9 @@ await until("prix en direct", async () => /Prix en direct/.test(await text("#c-r
 assert.match(await text("#c-robot .verdict"), /Trop tôt pour juger.*12 trades.*200/);
 assert.match(await text(".passage"), /il y a 1\d min, prochain vers \d\d:\d\d\./);
 assert.equal(await count(".marges li"), 6, "cinq agents et le marché entier");
-assert.equal(await count(".duel tbody tr"), 6);
-assert.match(await text(".duel tbody"), /Tous les tokens.*−10,0 %/);
-assert.equal(await count(".duel .mieux"), 6, "une seule des deux façons de vendre est en gras");
+assert.equal(await count(".stops tbody tr"), 6);
+assert.match(await text(".stops tbody"), /Tous les tokens.*−10,0 %/);
+assert.equal(await count(".stops .mieux"), 6, "une seule des deux façons de vendre est en gras");
 // Deux agents ont acheté le même token au même passage : une seule ligne.
 assert.match(await text("#c-robot .o2 h2"), /^19 positions/);
 assert.match(await text("#c-robot .o2 .liste"), /Peu de vendeurs, Élan/);

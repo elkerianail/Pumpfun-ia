@@ -197,7 +197,7 @@ export class RobotView {
     const rows = [...s.regles.agents.map((a) => [a.nom, s.agents[a.id]!.bilan, s.agents[a.id]!.bilanSuiveur] as const), ["Tous les tokens", s.marche, s.marcheSuiveur] as const].filter(([, a, b]) => a.n && b?.n);
     const cell = (mine: number, other: number) => `<td${mine > other ? ` class="mieux"` : ""}>${spct(mine)}</td>`;
     return `<section class="o3"><h2>Stop fixe ou suiveur ?</h2><p class="note">Les mêmes achats, vendus de deux façons. Fixe : à +${sortie.gainPct} % ou à −${sortie.stopPct} %. Suiveur : à +${suiveur.gainPct} %, ou ${suiveur.suiveurPct} % sous le plus haut prix atteint.</p>
-      <table class="duel"><thead><tr><th scope="col">Moyenne par trade</th><th scope="col">Fixe</th><th scope="col">Suiveur</th></tr></thead><tbody>${rows.map(([nom, a, b]) => {
+      <table class="stops"><thead><tr><th scope="col">Moyenne par trade</th><th scope="col">Fixe</th><th scope="col">Suiveur</th></tr></thead><tbody>${rows.map(([nom, a, b]) => {
         const [x, y] = [average(a).mean, average(b!).mean];
         return `<tr><th scope="row">${esc(nom)}</th>${cell(x, y)}${cell(y, x)}</tr>`;
       }).join("")}</tbody></table></section>`;
