@@ -46,6 +46,17 @@ Chaque achat est vendu de deux façons, pour comparer. Le portefeuille des agent
 Sur les 112 tokens de la première nuit, le stop suiveur perdait 13,7 % par trade en moyenne, contre 27,3 % pour le stop fixe. Il ne règle pas les
 effondrements : la moitié arrivent alors que le prix est à moins de 20 % de son sommet, et sur 34 effondrements observés à la seconde près, 22 ont duré 2 secondes ou moins.
 
+## Ce que disent les données, au 28 décembre 2026
+
+436 tokens suivis depuis le 24 décembre, coûts et chutes compris :
+
+- Acheter chaque token une fois perd 21,1 % par trade (± 6,3) avec le stop fixe, et 15,8 % (± 3,7) avec le stop suiveur.
+- Un token sur deux perd au moins 60 % en une seule minute dans les 6 heures.
+- Ces effondrements se prévoient bien : ils touchent surtout les tokens sans vendeurs, proches de leur sommet, ou gonflés par des
+  micro-échanges. Sur des tokens jamais vus, les 40 % les plus sûrs s'effondrent 16 fois sur 100, les 20 % les plus risqués 93 fois.
+- Les éviter ne suffit pas : les tokens les plus sûrs perdent autant, plus lentement. Aucun modèle n'a trouvé de groupe gagnant.
+- « Sans vendeurs » est la seule règle à l'équilibre : 0,0 % par trade (± 25,7) sur 30 trades. Trop peu pour conclure.
+
 ## S'il passe trop rarement
 
 GitHub lance les tâches planifiées quand il a de la place : souvent 10 à 30 minutes de retard, parfois plus sur un compte récent.
