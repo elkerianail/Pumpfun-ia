@@ -164,28 +164,39 @@ export function nextPass(last: number, now: number): number | null {
 }
 
 export interface Verdict {
-  state: "départ" | "trop tôt" | "perdant" | "pas prouvé" | "prometteur";
-  /** Nombre de trades de l'agent le plus actif, et combien il en faut. */
+  state: "départ" | "trop tôt" | "partiel" | "perdant" | "pas prouvé" | "prometteur";
+  /** Trades finis par l'agent le plus avancé parmi ceux encore en course, et combien il en faut. */
   n: number;
   goal: number;
   /** Date du premier avis, au rythme actuel. */
   eta: number | null;
   best: { nom: string; mean: number; margin: number } | null;
+  /** Agents qui perdent même avec la marge d'erreur, et agents encore en course. */
+  lost: string[];
+  open: string[];
 }
 
-/** Même exigence que dans l'app : 200 trades pour un premier avis, 500 pour commencer à y croire. */
+/**
+ * 200 trades pour un premier avis, 500 pour commencer à y croire. Un agent est éliminé dès 40 trades si toute sa marge d'erreur est sous
+ * zéro : perdre de façon sûre se voit bien plus vite que gagner.
+ */
 export function robotVerdict(s: RobotState, now: number): Verdict {
-  const rows = s.regles.agents.filter((a) => a.id !== CHANCE).map((a) => ({ nom: a.nom, n: s.agents[a.id]!.bilan.n, ...average(s.agents[a.id]!.bilan) }));
-  const n = Math.max(...rows.map((r) => r.n));
-  const elapsed = now - s.depuis * 1000;
-  if (n < 200) {
-    const eta = n >= 10 && elapsed > 6 * HOUR ? now + ((200 - n) * elapsed) / n : null;
-    return { state: n === 0 ? "départ" : "trop tôt", n, goal: 200, eta, best: null };
-  }
-  const ready = rows.filter((r) => r.n >= 200).map((r) => ({ ...r, margin: r.margin ?? Infinity })).sort((a, b) => b.mean - a.mean);
-  const best = ready[0]!;
+  const rows = s.regles.agents.filter((a) => a.id !== CHANCE).map((a) => {
+    const { mean, margin } = average(s.agents[a.id]!.bilan);
+    return { nom: a.nom, n: s.agents[a.id]!.bilan.n, mean, margin: margin ?? Infinity };
+  });
+  const loses = (r: (typeof rows)[number]) => r.n >= 40 && r.mean + r.margin < 0;
+  const open = rows.filter((r) => !loses(r));
+  const names = { lost: rows.filter(loses).map((r) => r.nom), open: open.map((r) => r.nom) };
+  if (open.length === 0) return { state: "perdant", n: Math.max(...rows.map((r) => r.n)), goal: 200, eta: null, best: null, ...names };
   // Plusieurs agents à l'essai : le meilleur doit toujours un peu à la chance. On lui demande donc une marge plus large.
-  const proven = ready.find((r) => r.n >= 500 && r.mean - r.margin * 1.3 > 0);
-  const state = proven ? "prometteur" : ready.length === rows.length && ready.every((r) => r.mean + r.margin < 0) ? "perdant" : "pas prouvé";
-  return { state, n, goal: 500, eta: null, best: proven ?? best };
+  const proven = open.filter((r) => r.n >= 500 && r.mean - r.margin * 1.3 > 0).sort((a, b) => b.mean - a.mean)[0];
+  const n = Math.max(...open.map((r) => r.n));
+  if (proven) return { state: "prometteur", n: proven.n, goal: 500, eta: null, best: proven, ...names };
+  if (n < 200) {
+    const elapsed = now - s.depuis * 1000;
+    const eta = n >= 10 && elapsed > 6 * HOUR ? now + ((200 - n) * elapsed) / n : null;
+    return { state: names.lost.length ? "partiel" : n === 0 ? "départ" : "trop tôt", n, goal: 200, eta, best: null, ...names };
+  }
+  return { state: "pas prouvé", n, goal: 500, eta: null, best: open.filter((r) => r.n >= 200).sort((a, b) => b.mean - a.mean)[0]!, ...names };
 }

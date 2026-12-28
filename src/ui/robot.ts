@@ -147,10 +147,13 @@ export class RobotView {
       ? `<p class="avis plein alerte" role="status"><span><b>Le robot ne passe plus depuis ${lasting(now - this.last())}.</b> GitHub l'a peut-être mis en pause. Ouvre <a href="${REPO}/actions" target="_blank" rel="noopener">l'onglet Actions</a> pour voir pourquoi.</span></p>`
       : this.error ? `<p class="avis plein alerte" role="status"><span><b>${esc(this.error)}.</b> Voici le dernier état connu.</span></p>` : "";
     const v = robotVerdict(s, now);
-    const title = { départ: "La course commence", "trop tôt": "Trop tôt pour juger", perdant: "Aucun agent ne gagne", "pas prouvé": "Pas encore prouvé", prometteur: "Prometteur, mais fictif" }[v.state];
+    const by = v.eta ? `, premier avis vers le ${day(v.eta).replace(/\.$/, "")}` : "";
+    const lost = v.lost.length === 1 ? "Un agent éliminé" : `${capital(NUMBERS[v.lost.length] ?? String(v.lost.length))} agents éliminés`;
+    const title = { départ: "La course commence", "trop tôt": "Trop tôt pour juger", partiel: lost, perdant: "Aucun agent ne gagne", "pas prouvé": "Pas encore prouvé", prometteur: "Prometteur, mais fictif" }[v.state];
     const text = {
       départ: `Un trade dure 6 heures au plus : les premiers résultats arrivent dans la journée.`,
-      "trop tôt": `L'agent le plus rapide a fini ${many(v.n, "trade")}. Il en faut ${v.goal} pour un premier avis${v.eta ? `, vers le ${day(v.eta).replace(/\.$/, "")}` : ""}.`,
+      "trop tôt": `L'agent le plus rapide a fini ${many(v.n, "trade")} sur les ${v.goal} nécessaires${by}.`,
+      partiel: `${esc(list(v.lost))} ${v.lost.length > 1 ? "perdent" : "perd"} de façon sûre, même avec la marge d'erreur. ${esc(list(v.open))} ${v.open.length > 1 ? "restent" : "reste"} en course\u00a0: ${many(v.n, "trade fini", "trades finis")} sur les ${v.goal} nécessaires${by}.`,
       perdant: "Même avec la marge d'erreur, chaque trade perd en moyenne. Il faut d'autres règles.",
       "pas prouvé": v.best ? `Le meilleur, « ${esc(v.best.nom)} », fait ${spct(v.best.mean)} par trade, à ${pct(v.best.margin, 1)} près. La chance suffit encore à l'expliquer.` : "",
       prometteur: v.best ? `« ${esc(v.best.nom)} » gagne ${spct(v.best.mean)} par trade en moyenne, même avec la marge d'erreur. C'est encore de l'argent fictif : le réel fera sans doute moins bien.` : "",
@@ -363,6 +366,8 @@ export class RobotView {
 
 /** À la minute près : un compte à rebours de secondes distrait pour rien. */
 const since = (at: number, now: number): string => (now - at < MINUTE ? "à l'instant" : `il y a ${lasting(Math.floor((now - at) / MINUTE) * MINUTE)}`);
+const capital = (x: string): string => x.charAt(0).toUpperCase() + x.slice(1);
+const list = (names: string[]): string => names.map((x) => `«\u00a0${x}\u00a0»`).join(", ").replace(/, ([^,]*)$/, " et $1");
 const NUMBERS: Record<number, string> = { 2: "deux", 3: "trois", 4: "quatre", 5: "cinq", 6: "six", 7: "sept", 8: "huit" };
 const SOLD: Record<string, string> = { stop: "Vendu au stop", objectif: "Vendu à l'objectif", "temps écoulé": "Vendu à la durée maximale" };
 const WAGON = `<path class="caisse" d="M1 3.500h25c4 0 7 3 7 7V15a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z"/><circle cx="8.500" cy="17" r="3"/><circle cx="25.500" cy="17" r="3"/>`;

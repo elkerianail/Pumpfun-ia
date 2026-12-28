@@ -485,8 +485,8 @@ function accountKeys(tx) {
   const loaded = tx.meta?.loadedAddresses;
   return [...own, ...loaded?.writable ?? [], ...loaded?.readonly ?? []];
 }
-function resolve(list2, keys) {
-  return list2.map((ix) => {
+function resolve(list3, keys) {
+  return list3.map((ix) => {
     let data = null;
     if (typeof ix.data === "string") {
       try {
@@ -512,8 +512,8 @@ function innerInstructions(tx) {
 }
 function tokenDeltas(tx) {
   const out = /* @__PURE__ */ new Map();
-  const add2 = (list2, sign) => {
-    for (const b of list2 ?? []) {
+  const add2 = (list3, sign) => {
+    for (const b of list3 ?? []) {
       if (!b.owner) continue;
       const key = `${b.owner}:${b.mint}`;
       out.set(key, (out.get(key) ?? ZERO) + sign * BigInt(b.uiTokenAmount.amount));
@@ -652,9 +652,9 @@ function crowdActs(m, ageS, rnd, holders, anyone) {
   if (rnd() > m.rate * Math.max(shape, 0.012) * 0.1) return [];
   const bias = ageS < m.peakS * 1.5 ? m.bias : m.after;
   return Array.from({ length: rnd() < 0.06 ? 2 : 1 }, () => {
-    const list2 = rnd() < bias ? [] : holders();
-    if (list2.length === 0) return { who: anyone(), sol: m.size * (0.15 + rnd() ** 2 * 3) };
-    return { who: list2[Math.floor(rnd() * list2.length)], part: rnd() < 0.7 ? 1 : 0.5 };
+    const list3 = rnd() < bias ? [] : holders();
+    if (list3.length === 0) return { who: anyone(), sol: m.size * (0.15 + rnd() ** 2 * 3) };
+    return { who: list3[Math.floor(rnd() * list3.length)], part: rnd() < 0.7 ? 1 : 0.5 };
   });
 }
 var demoName = (i) => {
@@ -724,10 +724,10 @@ var DemoMarket = class {
   }
   /** Transactions antérieures à l'ouverture, à rejouer une fois : créations encore jeunes, ou trades d'une courbe. */
   early(address) {
-    const list2 = (this.byAddress.get(address) ?? []).filter((tx) => tx.early);
-    if (address !== PUMP_MINT_AUTHORITY) return list2.filter((tx) => tx.addresses.length === 1);
+    const list3 = (this.byAddress.get(address) ?? []).filter((tx) => tx.early);
+    if (address !== PUMP_MINT_AUTHORITY) return list3.filter((tx) => tx.addresses.length === 1);
     const fresh = new Set([...this.tokens.values()].filter((t) => !t.done && this.clock() - t.bornAt < 58e3).map((t) => t.signature));
-    return list2.filter((tx) => fresh.has(tx.signature));
+    return list3.filter((tx) => fresh.has(tx.signature));
   }
   forget(socket) {
     this.sockets.delete(socket);
@@ -910,10 +910,10 @@ var DemoMarket = class {
   publish(t, tx, moves, seen = tx.slot) {
     this.txs.set(tx.signature, tx);
     for (const a of tx.addresses) {
-      const list2 = this.byAddress.get(a) ?? [];
-      list2.push(tx);
-      if (list2.length > 1500) list2.shift();
-      this.byAddress.set(a, list2);
+      const list3 = this.byAddress.get(a) ?? [];
+      list3.push(tx);
+      if (list3.length > 1500) list3.shift();
+      this.byAddress.set(a, list3);
     }
     if (tx.early) return;
     const wait2 = 60 + this.rnd() * 100;
@@ -943,11 +943,11 @@ var DemoMarket = class {
     }
     if (method === "getSignaturesForAddress") {
       const [address, o] = params;
-      let list2 = (this.byAddress.get(address) ?? []).filter((t) => t.slot <= confirmed).reverse();
-      if (o.before) list2 = list2.slice(list2.findIndex((t) => t.signature === o.before) + 1);
-      const stop = list2.findIndex((t) => t.signature === o.until);
-      if (stop >= 0) list2 = list2.slice(0, stop);
-      return list2.slice(0, o.limit).map((t) => ({ signature: t.signature, slot: t.slot, err: null, blockTime: this.time(t.slot) }));
+      let list3 = (this.byAddress.get(address) ?? []).filter((t) => t.slot <= confirmed).reverse();
+      if (o.before) list3 = list3.slice(list3.findIndex((t) => t.signature === o.before) + 1);
+      const stop = list3.findIndex((t) => t.signature === o.until);
+      if (stop >= 0) list3 = list3.slice(0, stop);
+      return list3.slice(0, o.limit).map((t) => ({ signature: t.signature, slot: t.slot, err: null, blockTime: this.time(t.slot) }));
     }
     if (method === "getAccountInfo") {
       const token = this.byCurve.get(params[0]);
@@ -1102,10 +1102,10 @@ var Writer = class {
     return Uint8Array.from(this.parts);
   }
 };
-function concat(...list2) {
-  const out = new Uint8Array(list2.reduce((n, a) => n + a.length, 0));
+function concat(...list3) {
+  const out = new Uint8Array(list3.reduce((n, a) => n + a.length, 0));
   let at = 0;
-  for (const a of list2) {
+  for (const a of list3) {
     out.set(a, at);
     at += a.length;
   }
@@ -1120,12 +1120,12 @@ var pause = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
 
 // src/core/demoHistory.ts
 function demoRecordings(count, rnd, from, until) {
-  const list2 = [];
+  const list3 = [];
   for (let i = 0; i < count; i++) {
     const { name, symbol } = demoName(Math.floor(rnd() * 240));
-    list2.push({ mint: `demo${i}`, name, symbol, createdAt: from + (i + rnd() * 0.8) / count * (until - from), ticks: demoTicks(rnd), allowed: true });
+    list3.push({ mint: `demo${i}`, name, symbol, createdAt: from + (i + rnd() * 0.8) / count * (until - from), ticks: demoTicks(rnd), allowed: true });
   }
-  return list2;
+  return list3;
 }
 function demoTicks(rnd) {
   const mood = drawMood(rnd);
@@ -1517,8 +1517,8 @@ function fullTrail(group, start) {
   const from = /* @__PURE__ */ new Map();
   for (const t of group) {
     const before = reserveBefore(t);
-    const list2 = from.get(before);
-    if (list2) list2.push(t);
+    const list3 = from.get(before);
+    if (list3) list3.push(t);
     else from.set(before, [t]);
   }
   const stack = [{ node: start, via: null }];
@@ -1908,8 +1908,8 @@ var TradeFeed = class {
    * Lit d'abord les deux bouts et quelques points au milieu. Entre deux lectures où le solde en SOL de la
    * courbe est le même, il n'y a pas de trade : inutile de payer. Avec `all`, lit tout.
    */
-  async search(token, list2, budget, deadline, all) {
-    let spans = [list2];
+  async search(token, list3, budget, deadline, all) {
+    let spans = [list3];
     while (spans.length > 0 && budget.left > 0 && Date.now() < deadline) {
       const picks = new Set(spans.flatMap((span) => all ? span : spread(span, 8)));
       const wanted = [...picks].filter((e) => !e.read && !e.reason).slice(0, budget.left);
@@ -2221,16 +2221,16 @@ async function prove(rpcUrl, o = {}) {
   const skipped = {};
   const skip = (why) => void (skipped[why] = (skipped[why] ?? 0) + 1);
   const finish = (ok2) => ({ ok: ok2, text: redact(lines.join("\n"), secretsOf(rpcUrl)) });
-  const list2 = await rpc.call(
+  const list3 = await rpc.call(
     "getSignaturesForAddress",
     [PUMP_MINT_AUTHORITY, { limit: 1e3, commitment: "confirmed" }]
   );
-  if (!list2.ok || !list2.value) {
-    lines.push(`PREUVE IMPOSSIBLE : créations non listées, ${describe(list2)}`);
+  if (!list3.ok || !list3.value) {
+    lines.push(`PREUVE IMPOSSIBLE : créations non listées, ${describe(list3)}`);
     return finish(false);
   }
   const now = Date.now();
-  const ages = list2.value.filter((s) => s.err == null).map((s) => ({ ...s, age: now - (s.blockTime ?? 0) * 1e3 }));
+  const ages = list3.value.filter((s) => s.err == null).map((s) => ({ ...s, age: now - (s.blockTime ?? 0) * 1e3 }));
   const candidates = ages.filter((s) => s.age >= (o.minAgeMs ?? 6e4) && s.age <= (o.maxAgeMs ?? 18e5));
   let tested = 0;
   let good = 0;
@@ -3023,17 +3023,17 @@ var Desk = class {
 // src/core/trader.ts
 var MAX_BLIND_MS = 2e4;
 var Trader = class {
-  constructor(rules, capital, hooks = {}, dayOf = localDay, saved) {
+  constructor(rules, capital2, hooks = {}, dayOf = localDay, saved) {
     this.rules = rules;
     this.hooks = hooks;
     this.dayOf = dayOf;
     this.state = saved ?? {
-      start: capital,
-      cash: capital,
+      start: capital2,
+      cash: capital2,
       positions: [],
       trades: [],
       day: "",
-      dayStart: capital,
+      dayStart: capital2,
       halted: false,
       misses: []
     };
@@ -3344,7 +3344,7 @@ function judge(s) {
   }
   return { state: "pas prouvé", text: "La marge d'erreur est encore plus grande que le gain : ce résultat peut venir du hasard." };
 }
-var sum = (list2) => list2.reduce((a, b) => a + b, 0);
+var sum = (list3) => list3.reduce((a, b) => a + b, 0);
 
 // src/core/lab.ts
 var MAX_ENTRY_MS = 12e4;
@@ -3361,12 +3361,12 @@ function scoresOf(r) {
   }
   return known;
 }
-function replay(recordings, rules, capital) {
-  const list2 = recordings.filter((r) => r.allowed && r.ticks.length > 0).sort((a, b) => a.createdAt - b.createdAt);
-  const trader = new Trader(rules, capital, {}, (now) => new Date(now).toISOString().slice(0, 10));
+function replay(recordings, rules, capital2) {
+  const list3 = recordings.filter((r) => r.allowed && r.ticks.length > 0).sort((a, b) => a.createdAt - b.createdAt);
+  const trader = new Trader(rules, capital2, {}, (now) => new Date(now).toISOString().slice(0, 10));
   const { entry } = rules;
   const events = [];
-  for (const r of list2) {
+  for (const r of list3) {
     let ready = false;
     const known = scoresOf(r);
     r.ticks.forEach((k, i) => {
@@ -3388,16 +3388,16 @@ function replay(recordings, rules, capital) {
   trader.tick(last);
   for (const p of [...trader.state.positions]) trader.sell(p.mint, "temps écoulé", last);
   trader.tick(last + 12e4);
-  const cut = list2.length > 0 ? list2[Math.min(list2.length - 1, Math.floor(list2.length * 0.7))].createdAt : 0;
+  const cut = list3.length > 0 ? list3[Math.min(list3.length - 1, Math.floor(list3.length * 0.7))].createdAt : 0;
   const { trades, misses } = trader.state;
   const early = (x) => (x.openedAt ?? x.at) < cut;
   return {
     trades,
-    all: statsOf(trades, capital, misses),
-    tokens: list2.length,
+    all: statsOf(trades, capital2, misses),
+    tokens: list3.length,
     state: trader.state,
-    search: statsOf(trades.filter(early), capital, misses.filter(early)),
-    check: statsOf(trades.filter((t) => !early(t)), capital, misses.filter((m) => !early(m)))
+    search: statsOf(trades.filter(early), capital2, misses.filter(early)),
+    check: statsOf(trades.filter((t) => !early(t)), capital2, misses.filter((m) => !early(m)))
   };
 }
 function wants(s, rules) {
@@ -3934,8 +3934,8 @@ var Store = class {
   }
   async recordings() {
     if (!this.db) return [];
-    const list2 = await this.use(this.db, (db) => wait(db.transaction("recordings").objectStore("recordings").index("createdAt").getAll()));
-    return list2.map(unpack);
+    const list3 = await this.use(this.db, (db) => wait(db.transaction("recordings").objectStore("recordings").index("createdAt").getAll()));
+    return list3.map(unpack);
   }
   async clear() {
     this.memory.clear();
@@ -4065,11 +4065,11 @@ var LineChart = class {
     for (const s of d.series) {
       if (s.points.length < 2) continue;
       const step = Math.max(1, Math.floor(s.points.length / 600));
-      const list2 = s.points.filter((_, i) => i % step === 0 || i === s.points.length - 1);
-      const path = list2.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}`).join("");
-      if (d.area) parts.push(`<path style="fill:var(--${s.color})" class="aire" d="${path}L${X(list2[list2.length - 1][0]).toFixed(1)} ${bottom}L${X(list2[0][0]).toFixed(1)} ${bottom}Z"/>`);
+      const list3 = s.points.filter((_, i) => i % step === 0 || i === s.points.length - 1);
+      const path = list3.map((p, i) => `${i ? "L" : "M"}${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}`).join("");
+      if (d.area) parts.push(`<path style="fill:var(--${s.color})" class="aire" d="${path}L${X(list3[list3.length - 1][0]).toFixed(1)} ${bottom}L${X(list3[0][0]).toFixed(1)} ${bottom}Z"/>`);
       parts.push(`<path class="serie" style="stroke:var(--${s.color})" d="${path}"/>`);
-      const end = list2[list2.length - 1];
+      const end = list3[list3.length - 1];
       parts.push(`<circle class="bout" style="fill:var(--${s.color})" cx="${X(end[0]).toFixed(1)}" cy="${Y(end[1]).toFixed(1)}" r="4.5"/>`);
     }
     const lines = d.series.map((s) => s.points.map((p) => [X(p[0]), Y(p[1])]));
@@ -4225,13 +4225,13 @@ function demoStart(rules, now) {
       doneAt: r.createdAt + 5e4,
       recording: false
     };
-    const list2 = [{
+    const list3 = [{
       ...base,
       outcome: t ? "acheté" : "sans signal",
       reason: t ? `${t.pnlPct >= 0 ? "+" : "−"}${Math.abs(t.pnlPct).toFixed(1).replace(".", ",")} %, ${t.reason}` : `meilleur score ${best} sur 100, il en faut ${rules.entry.minScore}`
     }];
     if (rnd() < 0.3) {
-      list2.push({
+      list3.push({
         ...base,
         signature: `${r.mint}x`,
         mint: `${r.mint}x`,
@@ -4247,7 +4247,7 @@ function demoStart(rules, now) {
         reserves: null
       });
     }
-    return list2;
+    return list3;
   });
   return { saved, recordings, past };
 }
@@ -4331,12 +4331,12 @@ function guided(values, levels) {
 function spark(values, w = 120, h = 34, refs = []) {
   if (values.length < 2) return `<svg class="spark" viewBox="0 0 ${w} ${h}" aria-hidden="true"></svg>`;
   const step = Math.max(1, Math.floor(values.length / 90));
-  const list2 = values.filter((_, i) => i % step === 0 || i === values.length - 1);
-  const min = Math.min(...list2, ...refs);
-  const max = Math.max(...list2, ...refs);
+  const list3 = values.filter((_, i) => i % step === 0 || i === values.length - 1);
+  const min = Math.min(...list3, ...refs);
+  const max = Math.max(...list3, ...refs);
   const y = (v) => (h - 3 - (v - min) / (max - min || 1) * (h - 6)).toFixed(1);
-  const x = (i) => (i / (list2.length - 1) * (w - 5) + 1).toFixed(1);
-  const d = list2.map((v, i) => `${i ? "L" : "M"}${x(i)} ${y(v)}`).join("");
+  const x = (i) => (i / (list3.length - 1) * (w - 5) + 1).toFixed(1);
+  const d = list3.map((v, i) => `${i ? "L" : "M"}${x(i)} ${y(v)}`).join("");
   const lines = refs.map((r) => `<path class="ref" d="M0 ${y(r)}H${w}"/>`).join("");
   return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">${lines}<path class="tr" d="${d}"/></svg>`;
 }
@@ -4376,8 +4376,8 @@ async function fetchCandles(pool, until, minutes, fetchFn = fetch) {
   const r = await fetchFn(url, { signal: AbortSignal.timeout(15e3) });
   if (r.status === 429) throw new Error("GeckoTerminal limite le nombre de courbes : réessaie dans une minute");
   if (!r.ok) throw new Error(`GeckoTerminal a répondu ${r.status}`);
-  const list2 = (await r.json()).data?.attributes?.ohlcv_list ?? [];
-  return list2.map((x) => [x[0] * 1e3 + 6e4, x[4]]).sort((a, b) => a[0] - b[0]);
+  const list3 = (await r.json()).data?.attributes?.ohlcv_list ?? [];
+  return list3.map((x) => [x[0] * 1e3 + 6e4, x[4]]).sort((a, b) => a[0] - b[0]);
 }
 function netPct(p, price2, costs) {
   const paid = (p.mise - costs.prioriteSol) / (1 + costs.fraisPct / 100);
@@ -4399,18 +4399,23 @@ function nextPass(last, now) {
   return next > now ? next : null;
 }
 function robotVerdict(s, now) {
-  const rows = s.regles.agents.filter((a) => a.id !== CHANCE).map((a) => ({ nom: a.nom, n: s.agents[a.id].bilan.n, ...average(s.agents[a.id].bilan) }));
-  const n = Math.max(...rows.map((r) => r.n));
-  const elapsed = now - s.depuis * 1e3;
+  const rows = s.regles.agents.filter((a) => a.id !== CHANCE).map((a) => {
+    const { mean, margin } = average(s.agents[a.id].bilan);
+    return { nom: a.nom, n: s.agents[a.id].bilan.n, mean, margin: margin ?? Infinity };
+  });
+  const loses = (r) => r.n >= 40 && r.mean + r.margin < 0;
+  const open = rows.filter((r) => !loses(r));
+  const names = { lost: rows.filter(loses).map((r) => r.nom), open: open.map((r) => r.nom) };
+  if (open.length === 0) return { state: "perdant", n: Math.max(...rows.map((r) => r.n)), goal: 200, eta: null, best: null, ...names };
+  const proven = open.filter((r) => r.n >= 500 && r.mean - r.margin * 1.3 > 0).sort((a, b) => b.mean - a.mean)[0];
+  const n = Math.max(...open.map((r) => r.n));
+  if (proven) return { state: "prometteur", n: proven.n, goal: 500, eta: null, best: proven, ...names };
   if (n < 200) {
+    const elapsed = now - s.depuis * 1e3;
     const eta = n >= 10 && elapsed > 6 * HOUR2 ? now + (200 - n) * elapsed / n : null;
-    return { state: n === 0 ? "départ" : "trop tôt", n, goal: 200, eta, best: null };
+    return { state: names.lost.length ? "partiel" : n === 0 ? "départ" : "trop tôt", n, goal: 200, eta, best: null, ...names };
   }
-  const ready = rows.filter((r) => r.n >= 200).map((r) => ({ ...r, margin: r.margin ?? Infinity })).sort((a, b) => b.mean - a.mean);
-  const best = ready[0];
-  const proven = ready.find((r) => r.n >= 500 && r.mean - r.margin * 1.3 > 0);
-  const state = proven ? "prometteur" : ready.length === rows.length && ready.every((r) => r.mean + r.margin < 0) ? "perdant" : "pas prouvé";
-  return { state, n, goal: 500, eta: null, best: proven ?? best };
+  return { state: "pas prouvé", n, goal: 500, eta: null, best: open.filter((r) => r.n >= 200).sort((a, b) => b.mean - a.mean)[0], ...names };
 }
 
 // src/ui/robot.ts
@@ -4469,8 +4474,8 @@ var RobotView = class {
     this.loading = false;
     this.changed();
   }
-  unfold(list2) {
-    this.unfolded.add(list2);
+  unfold(list3) {
+    this.unfolded.add(list3);
   }
   /** Les premières lignes d'une liste, puis un bouton pour voir le reste. */
   list(name, rows, more) {
@@ -4528,10 +4533,13 @@ var RobotView = class {
     }
     const warn = this.silent(now) ? `<p class="avis plein alerte" role="status"><span><b>Le robot ne passe plus depuis ${lasting(now - this.last())}.</b> GitHub l'a peut-être mis en pause. Ouvre <a href="${REPO}/actions" target="_blank" rel="noopener">l'onglet Actions</a> pour voir pourquoi.</span></p>` : this.error ? `<p class="avis plein alerte" role="status"><span><b>${esc(this.error)}.</b> Voici le dernier état connu.</span></p>` : "";
     const v = robotVerdict(s, now);
-    const title = { départ: "La course commence", "trop tôt": "Trop tôt pour juger", perdant: "Aucun agent ne gagne", "pas prouvé": "Pas encore prouvé", prometteur: "Prometteur, mais fictif" }[v.state];
+    const by = v.eta ? `, premier avis vers le ${day(v.eta).replace(/\.$/, "")}` : "";
+    const lost = v.lost.length === 1 ? "Un agent éliminé" : `${capital(NUMBERS[v.lost.length] ?? String(v.lost.length))} agents éliminés`;
+    const title = { départ: "La course commence", "trop tôt": "Trop tôt pour juger", partiel: lost, perdant: "Aucun agent ne gagne", "pas prouvé": "Pas encore prouvé", prometteur: "Prometteur, mais fictif" }[v.state];
     const text = {
       départ: `Un trade dure 6 heures au plus : les premiers résultats arrivent dans la journée.`,
-      "trop tôt": `L'agent le plus rapide a fini ${many(v.n, "trade")}. Il en faut ${v.goal} pour un premier avis${v.eta ? `, vers le ${day(v.eta).replace(/\.$/, "")}` : ""}.`,
+      "trop tôt": `L'agent le plus rapide a fini ${many(v.n, "trade")} sur les ${v.goal} nécessaires${by}.`,
+      partiel: `${esc(list2(v.lost))} ${v.lost.length > 1 ? "perdent" : "perd"} de façon sûre, même avec la marge d'erreur. ${esc(list2(v.open))} ${v.open.length > 1 ? "restent" : "reste"} en course : ${many(v.n, "trade fini", "trades finis")} sur les ${v.goal} nécessaires${by}.`,
       perdant: "Même avec la marge d'erreur, chaque trade perd en moyenne. Il faut d'autres règles.",
       "pas prouvé": v.best ? `Le meilleur, « ${esc(v.best.nom)} », fait ${spct(v.best.mean)} par trade, à ${pct4(v.best.margin, 1)} près. La chance suffit encore à l'expliquer.` : "",
       prometteur: v.best ? `« ${esc(v.best.nom)} » gagne ${spct(v.best.mean)} par trade en moyenne, même avec la marge d'erreur. C'est encore de l'argent fictif : le réel fera sans doute moins bien.` : ""
@@ -4730,6 +4738,8 @@ var RobotView = class {
   }
 };
 var since = (at, now) => now - at < MINUTE ? "à l'instant" : `il y a ${lasting(Math.floor((now - at) / MINUTE) * MINUTE)}`;
+var capital = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+var list2 = (names) => names.map((x) => `« ${x} »`).join(", ").replace(/, ([^,]*)$/, " et $1");
 var NUMBERS = { 2: "deux", 3: "trois", 4: "quatre", 5: "cinq", 6: "six", 7: "sept", 8: "huit" };
 var SOLD = { stop: "Vendu au stop", objectif: "Vendu à l'objectif", "temps écoulé": "Vendu à la durée maximale" };
 var WAGON = `<path class="caisse" d="M1 3.500h25c4 0 7 3 7 7V15a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z"/><circle cx="8.500" cy="17" r="3"/><circle cx="25.500" cy="17" r="3"/>`;
@@ -5013,10 +5023,10 @@ var Track = class {
     g.restore();
   }
   /** Étiquettes : nos positions d'abord, les autres se décalent pour ne rien cacher. */
-  flags(list2, taken) {
+  flags(list3, taken) {
     const { g, w, colors: c } = this;
     const placed = [];
-    for (const f of list2.sort((a, b) => Number(b.strong) - Number(a.strong) || a.x - b.x)) {
+    for (const f of list3.sort((a, b) => Number(b.strong) - Number(a.strong) || a.x - b.x)) {
       g.font = `${f.strong ? 700 : 600} 13px Barlow, system-ui, sans-serif`;
       const wide = g.measureText(f.text).width + 14;
       const a = clamp(f.x - wide / 2, 4, w - wide - 4);
@@ -5130,22 +5140,22 @@ var LINKS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships
 var PACKAGE = "http://schemas.openxmlformats.org/package/2006";
 var CELL_MAX = 32e3;
 async function workbook(sheets) {
-  const list2 = sheets.map((s, i) => ({ ...s, id: i + 1 }));
+  const list3 = sheets.map((s, i) => ({ ...s, id: i + 1 }));
   const blob = await zip([
     {
       name: "[Content_Types].xml",
-      text: `${HEAD}<Types xmlns="${PACKAGE}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${TYPE}.main+xml"/>${list2.map((s) => `<Override PartName="/xl/worksheets/sheet${s.id}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`
+      text: `${HEAD}<Types xmlns="${PACKAGE}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${TYPE}.main+xml"/>${list3.map((s) => `<Override PartName="/xl/worksheets/sheet${s.id}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}</Types>`
     },
     { name: "_rels/.rels", text: `${HEAD}<Relationships xmlns="${PACKAGE}/relationships"><Relationship Id="rId1" Type="${LINKS}/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
     {
       name: "xl/workbook.xml",
-      text: `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${LINKS}"><sheets>${list2.map((s) => `<sheet name="${escape(s.name)}" sheetId="${s.id}" r:id="rId${s.id}"/>`).join("")}</sheets></workbook>`
+      text: `${HEAD}<workbook xmlns="${MAIN}" xmlns:r="${LINKS}"><sheets>${list3.map((s) => `<sheet name="${escape(s.name)}" sheetId="${s.id}" r:id="rId${s.id}"/>`).join("")}</sheets></workbook>`
     },
     {
       name: "xl/_rels/workbook.xml.rels",
-      text: `${HEAD}<Relationships xmlns="${PACKAGE}/relationships">${list2.map((s) => `<Relationship Id="rId${s.id}" Type="${LINKS}/worksheet" Target="worksheets/sheet${s.id}.xml"/>`).join("")}</Relationships>`
+      text: `${HEAD}<Relationships xmlns="${PACKAGE}/relationships">${list3.map((s) => `<Relationship Id="rId${s.id}" Type="${LINKS}/worksheet" Target="worksheets/sheet${s.id}.xml"/>`).join("")}</Relationships>`
     },
-    ...list2.map((s) => ({ name: `xl/worksheets/sheet${s.id}.xml`, text: `${HEAD}<worksheet xmlns="${MAIN}"><sheetData>${s.rows.map(row).join("")}</sheetData></worksheet>` }))
+    ...list3.map((s) => ({ name: `xl/worksheets/sheet${s.id}.xml`, text: `${HEAD}<worksheet xmlns="${MAIN}"><sheetData>${s.rows.map(row).join("")}</sheetData></worksheet>` }))
   ]);
   return new Blob([blob], { type: TYPE });
 }
@@ -5158,11 +5168,11 @@ function cell(value) {
 function escape(text) {
   return text.replace(/[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
-function tokenRows(list2) {
+function tokenRows(list3) {
   const short = (x) => Number(x.toPrecision(9));
   return [
     ["mint", "symbole", "créé (ms)", "achetable", "filtre", "hébergeur", "robots", "points", "courbe : t, SOL, tokens, ±SOL, wallet"],
-    ...list2.map((r) => {
+    ...list3.map((r) => {
       const curve = r.ticks.map((k) => [Math.round(k.t), short(k.vSol), short(k.vTokens), short(k.side * k.sol), k.who].join(" ")).join(";");
       return [
         r.mint,
@@ -5265,7 +5275,7 @@ var App = class {
       rpcUrl: "https://demo.invalid/",
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.6.1",
+      version: "1.6.2",
       saved,
       past,
       connect: this.market.connect,
@@ -5285,7 +5295,7 @@ var App = class {
       rpcUrl: this.rpcUrl,
       rules: this.settings.rules,
       capital: CAPITAL,
-      version: "1.6.1",
+      version: "1.6.2",
       ...saved ? { saved } : {},
       creditsPerDay: DAILY_CREDITS,
       ...today ? { today } : {},
@@ -5309,7 +5319,7 @@ var App = class {
     this.recordings = await this.store.recordings().catch(() => []);
     const run = await this.store.get("run").catch(() => void 0);
     if (run && await this.store.get("active").catch(() => false)) this.startReal(run);
-    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.6.1", saved: run });
+    else if (run) this.engine = new Engine({ rpcUrl: this.rpcUrl, rules: run.rules, capital: CAPITAL, version: "1.6.2", saved: run });
   }
   shutdown() {
     this.engine?.halt();
@@ -5743,7 +5753,7 @@ var App = class {
     const max = Math.max(1, rows[0].n);
     const reasons = Object.entries({ ...o.excluded, ...merge(o.killedAtCreation, o.killedOnFlow) }).sort((a, b) => b[1] - a[1]).slice(0, 4);
     const filters = [["tous", "Tous"], ["en cours", "En cours"], ["acheté", "Achetés"], ["sans signal", "Sans signal"], ["refusé", "Refusés"], ["illisible", "Illisibles"], ["exclu", "Exclus"]];
-    const list2 = e.candidates.filter((c) => {
+    const list3 = e.candidates.filter((c) => {
       if (this.filter === "en cours" ? c.outcome !== null : this.filter !== "tous" && c.outcome !== this.filter) return false;
       return !this.search || `${c.symbol} ${c.name} ${c.mint}`.toLowerCase().includes(this.search);
     });
@@ -5752,8 +5762,8 @@ var App = class {
         <p class="note">Premières raisons de rejet : ${reasons.map(([k, n]) => `${esc(k)} (${num(n)})`).join(", ") || "aucune"}.${o.ignored ? " Non suivis : laissés de côté au hasard, pour économiser tes crédits Helius." : ""}</p></section>
       <section class="o2"><div class="filtres" role="group" aria-label="Filtrer">${filters.map(([id, name]) => `<button type="button" data-do="filtre" data-id="${id}" aria-pressed="${this.filter === id}">${name}</button>`).join("")}</div>
         <input class="champ" id="chercher" type="search" placeholder="Nom, symbole ou adresse" aria-label="Chercher un token" value="${esc(this.search)}" autocomplete="off">
-        ${list2.length ? `<ul class="liste">${list2.slice(0, 60).map((c) => this.row(c, now)).join("")}</ul>` : `<p class="libre">Aucun token ne correspond. ${this.filter !== "tous" ? "Essaie le filtre « Tous »." : "Les nouveaux arrivent en quelques secondes."}</p>`}
-        ${list2.length > 60 ? `<p class="note">Les 60 plus récents sur ${list2.length}.</p>` : ""}</section>`;
+        ${list3.length ? `<ul class="liste">${list3.slice(0, 60).map((c) => this.row(c, now)).join("")}</ul>` : `<p class="libre">Aucun token ne correspond. ${this.filter !== "tous" ? "Essaie le filtre « Tous »." : "Les nouveaux arrivent en quelques secondes."}</p>`}
+        ${list3.length > 60 ? `<p class="note">Les 60 plus récents sur ${list3.length}.</p>` : ""}</section>`;
   }
   journal() {
     const e = this.engine;
@@ -5768,7 +5778,7 @@ var App = class {
     const title = { "trop tôt": "Trop tôt pour juger", perdant: "Ces règles perdent", "pas prouvé": "Pas encore prouvé", prometteur: "Prometteur, mais fictif" }[j.state];
     const goal = s.count < 200 ? 200 : 500;
     const big = Math.max(1e-4, ...s.reasons.map((r) => Math.abs(r.pnl)));
-    const list2 = [...trades].reverse().slice(0, 40);
+    const list3 = [...trades].reverse().slice(0, 40);
     morph($("c-journal"), `<div class="col"><section class="verdict o1"><h2>${title}</h2><p>${j.text}</p><div class="jalon" role="img" aria-label="${s.count} trades sur ${goal}"><i style="width:${Math.min(100, s.count / goal * 100).toFixed(1)}%"></i></div></section>
       <section class="o3"><dl class="chiffres">
         <div><dt>Trades gagnants</dt><dd>${s.count ? pct4(s.wins / s.count * 100) : "–"}<small>${num(s.wins)} sur ${num(s.count)}</small></dd></div>
@@ -5780,7 +5790,7 @@ var App = class {
       <div class="col"><section class="o2"><h2>${s.count === 0 ? "Aucun trade terminé" : `${ssol(s.pnl, 3)} en ${many(s.count, "trade")}`}</h2>${about ? `<p class="note">${about}</p>` : ""}<div id="g-solde" class="graphe" data-keep></div></section>
       ${s.reasons.length ? `<section class="o4"><h2>Comment les trades se terminent</h2><ul class="barres">${s.reasons.map((r) => `<li><span>${esc(r.reason)} <small class="n">(${r.count})</small></span>${bar(r.pnl, big, ssol(r.pnl, 3))}</li>`).join("")}</ul></section>` : ""}</div>
       <section class="plein o9"><h2>Tous les trades</h2>${s.dropped ? `<p class="note">${many(s.dropped, "trade écarté", "trades écartés")} des résultats (${ssol(s.droppedPnl, 3)}) : prix absent trop longtemps, ou app fermée.</p>` : ""}
-        <ul class="liste">${list2.map((t) => this.tradeRow(t)).join("") || `<li class="libre">Le premier trade apparaîtra ici.</li>`}</ul>
+        <ul class="liste">${list3.map((t) => this.tradeRow(t)).join("") || `<li class="libre">Le premier trade apparaîtra ici.</li>`}</ul>
         <div class="rang"><button class="bouton" type="button" data-do="rapport">Copier le rapport</button><button class="bouton leger" type="button" data-do="csv">Copier le tableau CSV</button></div></section>`);
     const first = Math.min(trades[0]?.openedAt ?? e.startedAt, misses[0]?.at ?? Infinity);
     this.chart("g-solde")?.set({
@@ -6000,7 +6010,7 @@ var App = class {
         <p class="note">${this.store.durable ? `${many(this.recordings.length, "token")} ${mode === "demo" ? "inventés" : "en mémoire"} pour le labo.` : "Ce navigateur refuse la mémoire : tout sera oublié à la fermeture."}</p>
         <div class="rang"><button class="bouton leger petit" type="button" data-do="effacer">${this.confirmErase ? "Confirmer : tout effacer" : "Tout effacer"}</button></div>
         ${this.confirmErase ? `<p class="note">Efface la clé, la mesure et les tokens enregistrés sur cet appareil. Impossible à annuler.</p>` : ""}</section>
-      <p class="note">Version ${"1.6.1"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
+      <p class="note">Version ${"1.6.2"}. Cette app ne peut pas dépenser d'argent réel : elle n'a ni portefeuille, ni clé privée, ni moyen d'envoyer une transaction.</p>`;
   }
   // ---------------------------------------------------------------- textes à copier
   report() {
@@ -6009,7 +6019,7 @@ var App = class {
     const s = e.trader.state;
     const all = statsOf(s.trades, s.start, s.misses);
     return [
-      `RAPPORT pumpfun-desk ${"1.6.1"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
+      `RAPPORT pumpfun-desk ${"1.6.2"}, ${this.settings.mode === "demo" ? "DÉMONSTRATION, chiffres inventés" : "vrai marché, argent fictif"}`,
       `Début ${new Date(e.startedAt).toISOString()}, rapport ${(/* @__PURE__ */ new Date()).toISOString()}`,
       `Règles ${fingerprint(e.rules)}`,
       `Solde ${num(e.trader.equity(), 6)} SOL pour ${num(s.start, 3)} au départ, ${s.positions.length} position(s) ouverte(s)`,

@@ -53,6 +53,15 @@ test("jugement : prudent, et jamais avant 200 trades", () => {
   assert.equal(robotVerdict(fakeState(NOW, { trades: 600, gain: 0 }), NOW).state, "pas prouvé");
 });
 
+test("jugement : un agent qui perd de façon sûre est éliminé, même si les autres n'ont pas fini", () => {
+  const s = fakeState(NOW, { trades: 150, gain: -25 });
+  s.agents.calme = fakeState(NOW, { trades: 30, gain: 0 }).agents.calme!;
+  const v = robotVerdict(s, NOW);
+  assert.deepEqual([v.state, v.lost, v.open, v.n, v.goal], ["partiel", ["Élan", "Repli", "Foule"], ["Peu de vendeurs"], 30, 200]);
+  assert.ok(v.eta! > NOW + 11 * 86_400_000 && v.eta! < NOW + 12 * 86_400_000, "la date suit l'agent encore en course");
+  assert.equal(robotVerdict(fakeState(NOW, { trades: 30, gain: -60 }), NOW).state, "trop tôt", "jamais éliminé avant 40 trades");
+});
+
 test("fichier du robot : une forme inconnue est refusée", async () => {
   const good = JSON.parse(JSON.stringify(fakeState(NOW)));
   assert.ok(isState(good) && isState(await fetchState(reply(good))));

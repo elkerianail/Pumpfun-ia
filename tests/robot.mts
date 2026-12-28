@@ -124,6 +124,11 @@ await until("nouvel état lu", async () => /−[678]\d(,\d)? %/.test(await text(
 await page.click('#c-robot .o4 [data-do="jeton"]');
 await until("effondrement expliqué", async () => /effondré trop vite pour sortir à −35 %/.test(await text("#fiche")));
 await page.click('#fiche [data-do="fermer"]');
+state = later({ trades: 80, gain: -40, spread: 20 }, 4);
+state.agents.calme = fakeState(Date.now(), { trades: 30, gain: 0 }).agents.calme!;
+await page.reload();
+await until("agents éliminés", async () => /Trois agents éliminés/.test(await text("#c-robot .verdict")));
+assert.match(await text("#c-robot .verdict"), /« Élan », « Repli » et « Foule » perdent de façon sûre.*« Peu de vendeurs » reste en course : 30 trades finis sur les 200 nécessaires, premier avis vers le \d+/);
 state = null;
 down = true;
 await page.reload();
